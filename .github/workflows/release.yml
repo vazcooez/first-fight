@@ -1,0 +1,57 @@
+name: Release
+
+# Every merge (or direct push) to main builds the Windows game and publishes a release.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+env:
+  GODOT: 4.7.2-stable
+  VERSION: 1.0.${{ github.run_number }}
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Godot and the Windows export template
+        run: |
+          mkdir -p "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
+          base="https://github.com/godotengine/godot/releases/download/$GODOT"
+          for f in "Godot_v${GODOT}_linux.x86_64.zip" "Godot_v${GODOT}_export_templates.tpz" SHA512-SUMS.txt; do
+            curl -fsSL --retry 5 --retry-all-errors -O "$base/$f"
+          done
+          sha512sum --check --strict <(grep -E "  Godot_v${GODOT}_(linux\.x86_64\.zip|export_templates\.tpz)$" SHA512-SUMS.txt)
+          unzip -q "Godot_v${GODOT}_linux.x86_64.zip"
+          sudo install "Godot_v${GODOT}_linux.x86_64" /usr/local/bin/godot
+          templates="$HOME/.local/share/godot/export_templates/${GODOT/-/.}"
+          mkdir -p "$templates"
+          unzip -qj "Godot_v${GODOT}_export_templates.tpz" templates/version.txt templates/windows_release_x86_64.exe -d "$templates"
+          rm ./*.tpz
+
+      - name: Import assets
+        run: godot --headless --import
+
+      - name: Play a short bot match
+        run: bash tools/smoke.sh
+
+      - name: Build the Windows game
+        run: |
+          sed -i -E "s/^(application\/(file|product)_version=).*/\1\"$VERSION.0\"/" export_presets.cfg
+          mkdir -p build/BannerClash
+          godot --headless --export-release "Windows Desktop" build/BannerClash/BannerClash.exe
+          test "$(stat -c %s build/BannerClash/BannerClash.exe)" -gt 50000000
+          cp README.md assets/fonts/*OFL.txt build/BannerClash/
+          cd build && zip -qr9 "BannerClash-Windows-$VERSION.zip" BannerClash
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" "build/BannerClash-Windows-$VERSION.zip" \
+            --target "$GITHUB_SHA" --title "Banner Clash $VERSION" --generate-notes
