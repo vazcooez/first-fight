@@ -8,7 +8,7 @@ signal upnp_done(text: String)
 
 const PORT := 24642
 const DISCOVERY := 24643
-const MAX_PLAYERS := 16
+const MAX_PLAYERS := 40       # people and bots together
 const MAGIC := "BANNERCLASH1"
 
 var headless := false        # no local player and no visuals
@@ -23,9 +23,17 @@ var info := {name = "", players = 0, port = PORT, map = ""}
 
 func _ready() -> void:
 	headless = "--server" in OS.get_cmdline_user_args()
-	multiplayer.connected_to_server.connect(func(): joined.emit())
+	multiplayer.connected_to_server.connect(func(): _patience(1); joined.emit())
+	multiplayer.peer_connected.connect(_patience)
 	multiplayer.connection_failed.connect(func(): close(); failed.emit("Could not reach that server."))
 	multiplayer.server_disconnected.connect(func(): close(); lost.emit("The host closed the game."))
+
+
+## A PC that stalls while loading the battlefield should not be dropped: wait 20 to 40 seconds.
+func _patience(id: int) -> void:
+	if not multiplayer.is_server() and id != 1: return   # clients only talk to the host
+	var p := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if p and p.get_peer(id): p.get_peer(id).set_timeout(64, 20000, 40000)
 
 
 func host(port := PORT, solo := false) -> Error:
@@ -33,7 +41,7 @@ func host(port := PORT, solo := false) -> Error:
 	if solo:
 		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 		return OK
-	var e := p.create_server(port, MAX_PLAYERS)
+	var e := p.create_server(port, MAX_PLAYERS + 4)   # spare places so late comers can be told the game is full
 	if e != OK:
 		return e
 	multiplayer.multiplayer_peer = p

@@ -1,15 +1,8 @@
-"""Generates the team-coloured textures and every sound effect used by the game.
+"""Generates the recoloured scenery textures and every sound effect used by the game.
 Run from the project root:  python3 tools/make_assets.py   (needs numpy, pillow, ffmpeg)"""
 import subprocess, wave, os
 import numpy as np
 from PIL import Image
-
-RAMPS = {  # light, mid, dark
-    "blue": [(120, 180, 255), (32, 98, 214), (12, 32, 96)],
-    "red": [(255, 130, 120), (208, 34, 38), (84, 10, 24)],
-}
-DARK = {"blue": [(70, 100, 160), (38, 56, 104), (18, 26, 54)], "red": [(160, 78, 74), (104, 40, 42), (54, 16, 22)]}
-
 
 def ramp(cell, r, strength=1.0):
     h, w, _ = cell.shape
@@ -17,27 +10,6 @@ def ramp(cell, r, strength=1.0):
     a = np.array([[np.interp(x, [0, .5, 1], [c[i] for c in r]) for i in range(3)] for x in t])
     return cell * (1 - strength) + np.repeat(a[:, None, :], w, 1) * strength
 
-
-def recolour(src, dst, cells):
-    im = np.asarray(Image.open(src).convert("RGB")).astype(float)
-    ch, cw = im.shape[0] // 4, im.shape[1] // 8
-    for team in RAMPS:
-        o = im.copy()
-        for (cx, cy), (kind, s) in cells.items():
-            sl = np.s_[cy * ch:(cy + 1) * ch, cx * cw:(cx + 1) * cw]
-            if s == "armour":  # red over grey turns pink, so use less of it
-                s = {"blue": .22, "red": .06}[team]
-            o[sl] = ramp(o[sl], RAMPS[team] if kind == "team" else DARK[team], s)
-        Image.fromarray(o.clip(0, 255).astype("u1")).resize((512, 512), Image.LANCZOS).save(dst % team)
-
-
-C = "assets/characters/"
-T, K = ("team", 1.0), ("dark", 1.0)
-recolour(C + "knight_base.png", C + "knight_%s.png", {(0, 1): T, (7, 1): T, (3, 0): ("team", "armour"), (7, 0): ("dark", .5)})
-recolour(C + "barbarian_base.png", C + "barbarian_%s.png", {(0, 1): T, (1, 1): T, (3, 2): K, (7, 0): ("dark", .45)})
-recolour(C + "rogue_hooded_base.png", C + "rogue_hooded_%s.png", {(0, 1): K, (1, 1): T, (1, 2): T, (3, 2): ("dark", .6)})
-recolour(C + "mage_base.png", C + "mage_%s.png", {(0, 1): T, (1, 1): K, (2, 1): T, (3, 2): ("dark", .6)})
-recolour("assets/weapons/knight_texture.png", "assets/weapons/shield_%s.png", {(0, 1): T, (2, 2): T})
 
 # scenery atlas for the snow and desert maps
 im = np.asarray(Image.open("assets/nature/hexagons_medieval.png").convert("RGB")).astype(float)

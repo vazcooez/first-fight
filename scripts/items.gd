@@ -1,53 +1,53 @@
 class_name Items
-## Weapon and shield data, plus the code that builds their models.
+## Weapon, kick and shield data, plus the code that loads their models.
 
-## Seconds from the start of each clip until the blow lands.
-const IMPACT := {
-	"1H_Melee_Attack_Chop": 0.62, "1H_Melee_Attack_Slice_Diagonal": 0.42, "1H_Melee_Attack_Slice_Horizontal": 0.27,
-	"1H_Melee_Attack_Stab": 0.45, "2H_Melee_Attack_Chop": 0.83, "2H_Melee_Attack_Slice": 0.40,
-	"2H_Melee_Attack_Spin": 0.80, "2H_Melee_Attack_Stab": 0.45, "Unarmed_Melee_Attack_Kick": 0.37,
-	"Unarmed_Melee_Attack_Punch_A": 0.47, "Unarmed_Melee_Attack_Punch_B": 0.50, "Block_Attack": 0.40,
-}
-const DIAG := "1H_Melee_Attack_Slice_Diagonal"
-const HORI := "1H_Melee_Attack_Slice_Horizontal"
-const CHOP := "1H_Melee_Attack_Chop"
-const STAB := "1H_Melee_Attack_Stab"
+# What a fighter can do. The first four are the directions of a blow.
+enum {RIGHT, LEFT, OVER, STAB, BASH, FRONT, LOW, ROUND, KNEE, SWEEP, FLY, STOMP}
+## Every fighting clip lands its blow this many seconds in.
+const IMPACT := 0.40
+# columns of an attack row
+enum {CLIP, WIND, TOTAL, DMG, REACH, ARC, COST, KNOCK, KIND}
+# what the kinds mean to a guard: a light blow, a heavy one, or one that crushes guards and cannot be parried
+enum {LIGHT, HEAVY, CRUSH}
+# extra effects of a hit
+enum {NONE, SLOW, DOWN}
 
-# light / heavy: [animations, wind-up s, total s, damage, reach m, arc deg, stamina, knockback]
+# wind: seconds until the blow lands, reach in metres, cost: stamina
 const WEAPONS := {
-	"fists": {name = "Fists", two = false, move = 1.0, guard = 0.5, sound = "swing_fist", hit = "punch",
-		light = [["Unarmed_Melee_Attack_Punch_A", "Unarmed_Melee_Attack_Punch_B"], 0.17, 0.42, 11, 1.5, 80, 7, 2.0],
-		heavy = [["Unarmed_Melee_Attack_Kick"], 0.32, 0.75, 20, 1.75, 60, 22, 9.0]},
-	"sword": {name = "Arming Sword", two = false, move = 1.0, guard = 0.65, sound = "swing_light", hit = "slash",
-		light = [[DIAG, HORI], 0.26, 0.60, 24, 2.2, 100, 12, 3.0],
-		heavy = [[CHOP], 0.48, 0.98, 42, 2.3, 60, 24, 5.0]},
-	"falchion": {name = "Falchion", two = false, move = 1.04, guard = 0.55, sound = "swing_light", hit = "slash",
-		light = [[HORI, DIAG], 0.20, 0.48, 19, 1.9, 110, 10, 2.5],
-		heavy = [[CHOP], 0.42, 0.85, 37, 1.95, 70, 21, 4.0]},
-	"rapier": {name = "Rapier", two = false, move = 1.06, guard = 0.5, sound = "swing_light", hit = "slash",
-		light = [[STAB], 0.20, 0.52, 21, 2.7, 34, 10, 1.5],
-		heavy = [[STAB], 0.38, 0.85, 40, 3.1, 28, 22, 3.0]},
-	"katana": {name = "Katana", two = true, move = 1.03, guard = 0.6, sound = "swing_light", hit = "slash",
-		light = [["2H_Melee_Attack_Slice"], 0.24, 0.60, 28, 2.4, 110, 13, 2.5],
-		heavy = [["2H_Melee_Attack_Chop"], 0.46, 0.95, 50, 2.5, 55, 26, 4.0]},
-	"greatsword": {name = "Greatsword", two = true, move = 0.92, guard = 0.72, sound = "swing_heavy", hit = "slash",
-		light = [["2H_Melee_Attack_Slice"], 0.38, 0.88, 38, 2.9, 130, 18, 5.0],
-		heavy = [["2H_Melee_Attack_Spin"], 0.62, 1.35, 55, 3.0, 360, 34, 8.0]},
-	"axe": {name = "Battle Axe", two = true, move = 0.93, guard = 0.6, sound = "swing_heavy", hit = "slash",
-		light = [["2H_Melee_Attack_Slice"], 0.40, 0.92, 42, 2.4, 110, 19, 6.0],
-		heavy = [["2H_Melee_Attack_Chop"], 0.66, 1.25, 72, 2.5, 50, 34, 8.0]},
-	"lance": {name = "Lance", two = false, move = 0.95, guard = 0.45, sound = "swing_heavy", hit = "slash",
-		light = [[STAB], 0.34, 0.85, 30, 3.8, 26, 15, 5.0],
-		heavy = [[STAB], 0.55, 1.15, 50, 4.2, 22, 28, 9.0]},
+	"fists": {name = "Fists", style = "", move = 1.0, guard = 0.5, sound = "swing_fist", wind = 0.19, dmg = 12, reach = 1.6, cost = 7, knock = 2.0, tip = 0.0},
+	"sword": {name = "Arming Sword", style = "One", move = 1.0, guard = 0.65, sound = "swing_light", wind = 0.28, dmg = 24, reach = 2.5, cost = 12, knock = 3.0, tip = 0.9},
+	"falchion": {name = "Falchion", style = "One", move = 1.04, guard = 0.55, sound = "swing_light", wind = 0.23, dmg = 21, reach = 2.3, cost = 10, knock = 2.5, tip = 0.76},
+	"rapier": {name = "Estoc", style = "One", move = 1.05, guard = 0.5, sound = "swing_light", wind = 0.24, dmg = 20, reach = 2.7, cost = 10, knock = 2.0, tip = 1.1, stab = 1.45},
+	"mace": {name = "Flanged Mace", style = "One", move = 0.99, guard = 0.5, sound = "swing_heavy", wind = 0.31, dmg = 28, reach = 2.2, cost = 14, knock = 6.0, tip = 0.6, stab = 0.5, crush = 1.6},
+	"katana": {name = "Katana", style = "Two", move = 1.03, guard = 0.6, sound = "swing_light", wind = 0.27, dmg = 30, reach = 2.6, cost = 13, knock = 2.5, tip = 0.88},
+	"greatsword": {name = "Greatsword", style = "Two", move = 0.93, guard = 0.72, sound = "swing_heavy", wind = 0.37, dmg = 40, reach = 3.1, cost = 18, knock = 5.0, tip = 1.22},
+	"axe": {name = "Battle Axe", style = "Two", move = 0.94, guard = 0.6, sound = "swing_heavy", wind = 0.39, dmg = 44, reach = 2.7, cost = 19, knock = 6.0, tip = 0.8, stab = 0.45, crush = 1.4},
+	"hammer": {name = "War Hammer", style = "Two", move = 0.92, guard = 0.6, sound = "swing_heavy", wind = 0.41, dmg = 42, reach = 2.6, cost = 20, knock = 9.0, tip = 0.65, stab = 0.45, crush = 1.9},
+	"lance": {name = "Lance", style = "Lance", move = 0.95, guard = 0.45, sound = "swing_heavy", wind = 0.36, dmg = 32, reach = 4.1, cost = 15, knock = 5.0, tip = 2.78},
 }
 # guard: share of damage stopped, cost: stamina lost per point of damage blocked
 const SHIELDS := {
 	"round": {name = "Round Shield", model = "shield_round", guard = 1.0, cost = 0.75, move = 1.0, arc = 0.35},
-	"kite": {name = "Kite Shield", model = "shield_badge", guard = 1.0, cost = 0.62, move = 0.98, arc = 0.25},
-	"spiked": {name = "Spiked Shield", model = "shield_spikes", guard = 1.0, cost = 0.7, move = 0.97, arc = 0.35, thorns = 6},
-	"tower": {name = "Tower Shield", model = "shield_square", guard = 1.0, cost = 0.45, move = 0.92, arc = 0.0},
+	"kite": {name = "Kite Shield", model = "kite", guard = 1.0, cost = 0.62, move = 0.98, arc = 0.25},
+	"spiked": {name = "Spiked Buckler", model = "shield_spiked", guard = 1.0, cost = 0.7, move = 0.99, arc = 0.4, thorns = 6},
+	"tower": {name = "Heater Shield", model = "shield_tower", guard = 1.0, cost = 0.5, move = 0.94, arc = 0.1},
 }
-const BASH := [["Block_Attack"], 0.26, 0.70, 14, 1.8, 80, 20, 10.0]
+const FISTS := [["HookR", 1.15, 90], ["HookL", 1.15, 90], ["Upper", 1.45, 55], ["Jab", 0.9, 55]]
+# Feet and legs: attack rows followed by the extra effect.
+const KICKS := {
+	BASH: ["Bash", 0.26, 0.70, 14, 1.8, 80, 20, 10.0, CRUSH, NONE],
+	FRONT: ["KickFront", 0.27, 0.64, 15, 1.9, 60, 16, 12.0, CRUSH, NONE],
+	LOW: ["KickLow", 0.21, 0.52, 11, 1.8, 70, 10, 1.0, LIGHT, SLOW],
+	ROUND: ["KickRound", 0.31, 0.78, 25, 1.95, 95, 22, 8.0, HEAVY, NONE],
+	KNEE: ["Knee", 0.19, 0.50, 18, 1.3, 70, 13, 3.0, LIGHT, NONE],
+	SWEEP: ["Sweep", 0.31, 0.84, 8, 1.9, 130, 22, 1.5, HEAVY, DOWN],
+	FLY: ["KickFly", 0.30, 0.82, 27, 2.1, 50, 28, 14.0, CRUSH, DOWN],
+	STOMP: ["Stomp", 0.27, 0.66, 14, 1.5, 80, 14, 0.0, HEAVY, NONE],
+}
+const MOVE_NAMES := {BASH: "Shield Bash", FRONT: "Front Kick", LOW: "Low Kick", ROUND: "Roundhouse", KNEE: "Knee", SWEEP: "Leg Sweep", FLY: "Flying Kick", STOMP: "Stomp"}
+
+const GOLD := Color(0.93, 0.7, 0.25)
+const WOOD := Color(0.36, 0.23, 0.14)
 
 static var _mats := {}
 
@@ -56,60 +56,101 @@ static func is_shield(id: String) -> bool:
 	return SHIELDS.has(id)
 
 
+static func two(id: String) -> bool:
+	return WEAPONS[id].style == "Two"
+
+
+static func is_kick(move: int) -> bool:
+	return move >= FRONT
+
+
 static func label(id: String) -> String:
+	if MOVE_NAMES.has(int(id)) and id.is_valid_int(): return MOVE_NAMES[int(id)]
 	return SHIELDS[id].name if is_shield(id) else WEAPONS[id].name
 
 
 static func hint(id: String) -> String:
 	if is_shield(id):
 		return "hold right mouse to block"
-	return "two-handed" if WEAPONS[id].two else "one-handed"
+	return "two-handed" if two(id) else "one-handed"
 
 
-## Attack row for a fighter's current gear. Kinds: 0 light, 1 heavy, 2 shield bash.
-static func attack(weapon: String, kind: int) -> Array:
-	if kind == 2:
-		return BASH
-	return WEAPONS[weapon].heavy if kind == 1 else WEAPONS[weapon].light
+## The row for a move with a weapon: clip, wind-up, total, damage, reach, arc, stamina, knockback, kind.
+static func attack(weapon: String, move: int, heavy := false) -> Array:
+	if KICKS.has(move):
+		return KICKS[move]
+	var w: Dictionary = WEAPONS[weapon]
+	var r: Array
+	if weapon == "fists":
+		var f: Array = FISTS[move]
+		r = ["Cross" if move == STAB and heavy else f[0], w.wind * f[1], 0, w.dmg * f[1], w.reach, f[2], w.cost * f[1], w.knock, LIGHT]
+	else:
+		var side := move < OVER
+		var k: float = 1.0 if side else (1.2 if move == OVER else w.get("stab", 0.9))
+		var clip: String = "LanceStab" if w.style == "Lance" else w.style + ["Right", "Left", "Over", "Stab"][move]
+		r = [clip, w.wind * (1.0 if side else (1.15 if move == OVER else 0.95)), 0, w.dmg * k, w.reach + (0.35 if move == STAB and w.style != "Lance" else 0.0),
+			26 if w.style == "Lance" else [125, 125, 60, 34][move], w.cost * (1.0 if move != OVER else 1.15), w.knock * k, LIGHT]
+	if heavy:
+		r[WIND] *= 1.65
+		r[DMG] *= 1.7
+		r[COST] *= 1.9
+		r[KNOCK] *= 1.7
+		r[KIND] = HEAVY
+	r[TOTAL] = r[WIND] * (2.2 if not heavy else 1.95)
+	return r
 
 
 ## Model with its grip at the origin and the blade along +Y (shields face +Z).
 static func model(id: String, team := -1) -> Node3D:
 	var root := Node3D.new()
-	match id:
-		"fists", "":
-			return root
-		"sword": _add(root, "sword_1handed")
-		"greatsword": _add(root, "sword_2handed_color")
-		"axe": _add(root, "axe_2handed")
-		"falchion": _add(root, "dagger", Vector3(1.35, 1.25, 1.1))
-		"rapier": _rapier(root)
-		"katana": _katana(root)
-		"lance": _lance(root, team)
-		_:
-			var n := _add(root, SHIELDS[id].model + ("_color" if team >= 0 else ""))
-			if team >= 0:
-				retexture(n, "res://assets/weapons/shield_%s.png" % ["blue", "red"][team])
+	if id == "fists" or id == "": return root
+	var n: Node3D = load("res://assets/arms/%s.glb" % (SHIELDS[id].model if is_shield(id) else {"rapier": "estoc", "hammer": "warhammer"}.get(id, id))).instantiate()
+	for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+		for i in mi.mesh.get_surface_count():
+			mi.set_surface_override_material(i, _arm(mi.mesh.surface_get_material(i).resource_name, id, team))
+	root.add_child(n)
 	return root
 
 
-static func _add(root: Node3D, file: String, scale := Vector3.ONE) -> Node3D:
-	var n: Node3D = load("res://assets/weapons/%s.gltf" % file).instantiate()
-	n.scale = scale
-	root.add_child(n)
-	return n
-
-
-static func retexture(n: Node, path: String) -> void:
-	if not _mats.has(path):
-		var m := StandardMaterial3D.new()
-		m.albedo_texture = load(path)
-		m.roughness = 0.75
-		_mats[path] = m
-	for c in n.find_children("*", "MeshInstance3D", true, false):
-		c.material_override = _mats[path]
-	if n is MeshInstance3D:
-		n.material_override = _mats[path]
+static func _arm(n: String, id: String, team: int) -> Material:
+	var k := "arm/%s/%s/%d" % [n, id if n == "shield_face" else "", team if n in ["shield_face", "team"] else 0]
+	if _mats.has(k): return _mats[k]
+	var m := StandardMaterial3D.new()
+	var dir := "res://assets/arms/"
+	match n:
+		"blade", "steel", "brass", "leather": 
+			m = Warriors.material("steel" if n == "blade" else n, "", 0)
+			if n == "blade":
+				m = m.duplicate()
+				m.albedo_color = Color(0.62, 0.64, 0.67)
+				m.roughness = 0.9
+		"wood", "wrap":
+			m.albedo_texture = load(dir + n + ".png")
+			m.normal_enabled = true
+			m.normal_texture = load(dir + n + "_n.png")
+			m.uv1_scale = Vector3.ONE * (2.5 if n == "wood" else 12.0)
+			m.roughness = 0.75
+		"team":
+			m = Warriors.material("wool_team", "", maxi(team, 0))
+		"shield_face":
+			m.albedo_texture = load(dir + "%s_%s.jpg" % [SHIELDS[id].model, ["blue", "red"][maxi(team, 0)]])
+			m.roughness = 0.7
+		_:   # scanned models: ph_<name>
+			var f := n.trim_prefix("ph_")
+			f = {"kite": "kite_body", "kite1": "kite_clamps_trim"}.get(f, f)
+			m.albedo_texture = load(dir + f + "_diff.jpg")
+			m.normal_enabled = true
+			m.normal_texture = load(dir + f + "_nor_gl.jpg")
+			var t: Texture2D = load(dir + f + "_arm.jpg")
+			m.ao_enabled = true
+			m.ao_texture = t
+			m.roughness_texture = t
+			m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+			m.metallic = 1.0
+			m.metallic_texture = t
+			m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	_mats[k] = m
+	return m
 
 
 static func mat(c: Color, metal := 0.0, rough := 0.7) -> StandardMaterial3D:
@@ -149,55 +190,32 @@ static func box(x: float, y: float, z: float) -> BoxMesh:
 	return b
 
 
-const STEEL := Color(0.72, 0.77, 0.82)
-const GOLD := Color(0.93, 0.7, 0.25)
-const WOOD := Color(0.5, 0.27, 0.17)
+static func retexture(n: Node, path: String) -> void:
+	if not _mats.has(path):
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = load(path)
+		m.roughness = 0.75
+		_mats[path] = m
+	for c in n.find_children("*", "MeshInstance3D", true, false):
+		c.material_override = _mats[path]
+	if n is MeshInstance3D:
+		n.material_override = _mats[path]
 
 
-static func _rapier(r: Node3D) -> void:
-	part(r, cyl(0.045, 0.05, 0.3), Vector3(0, -0.05, 0), mat(Color(0.15, 0.13, 0.16)))
-	part(r, cyl(0.02, 0.07, 0.1), Vector3(0, -0.24, 0), mat(GOLD, 0.3, 0.4))
-	part(r, cyl(0.2, 0.08, 0.1, 10), Vector3(0, 0.14, 0), mat(GOLD, 0.3, 0.4))
-	part(r, box(0.5, 0.045, 0.045), Vector3(0, 0.2, 0), mat(GOLD, 0.3, 0.4))
-	part(r, cyl(0.008, 0.045, 1.65, 4), Vector3(0, 1.0, 0), mat(STEEL, 0.4, 0.35))
-
-
-static func _katana(r: Node3D) -> void:
-	part(r, cyl(0.05, 0.055, 0.55, 6), Vector3(0, -0.1, 0), mat(Color(0.13, 0.13, 0.18)))
-	for i in 4:
-		part(r, cyl(0.058, 0.058, 0.03, 6), Vector3(0, -0.3 + i * 0.13, 0), mat(Color(0.75, 0.2, 0.2)))
-	part(r, cyl(0.15, 0.15, 0.04, 10), Vector3(0, 0.2, 0), mat(GOLD, 0.3, 0.4))
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_smooth_group(-1)
-	var ring := func(t: float) -> Array:
-		var y := 0.2 + t * 1.5
-		var x := 0.16 * t * t
-		var w := 0.055 if t < 0.93 else 0.005
-		return [Vector3(x - w - 0.02, y, 0), Vector3(x, y, 0.022), Vector3(x + w, y + (0.0 if t < 0.93 else 0.05), 0), Vector3(x, y, -0.022)]
-	var ts := [0.0, 0.2, 0.4, 0.6, 0.78, 0.9, 1.0]
-	for i in ts.size() - 1:
-		var a: Array = ring.call(ts[i])
-		var b: Array = ring.call(ts[i + 1])
-		for k in 4:
-			var n := (k + 1) % 4
-			for v in [a[k], b[k], b[n], a[k], b[n], a[n]]:
-				st.add_vertex(v)
-	st.generate_normals()
-	var m := mat(STEEL, 0.4, 0.3).duplicate() as StandardMaterial3D
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	part(r, st.commit(), Vector3.ZERO, m)
-
-
-static func _lance(r: Node3D, team: int) -> void:
-	var c: Color = [Color(0.16, 0.4, 0.88), Color(0.85, 0.16, 0.17)][team] if team >= 0 else Color(0.85, 0.65, 0.25)
-	part(r, cyl(0.05, 0.1, 0.75), Vector3(0, -0.5, 0), mat(WOOD))
-	part(r, cyl(0.05, 0.05, 0.3), Vector3(0, 0, 0), mat(Color(0.2, 0.16, 0.14)))
-	part(r, cyl(0.08, 0.26, 0.28, 10), Vector3(0, 0.28, 0), mat(STEEL, 0.3, 0.45))
-	var y := 0.4
-	for i in 6:
-		var r0 := lerpf(0.095, 0.04, i / 6.0)
-		var r1 := lerpf(0.095, 0.04, (i + 1) / 6.0)
-		part(r, cyl(r1, r0, 0.4), Vector3(0, y + 0.2, 0), mat(c if i % 2 == 0 else Color(0.93, 0.91, 0.85)))
-		y += 0.4
-	part(r, cyl(0.0, 0.08, 0.36, 6), Vector3(0, y + 0.16, 0), mat(STEEL, 0.4, 0.35))
+## Swaps a scenery model's flat materials for weathered ones that keep its colours.
+static func weather(n: Node, scale := 1.0) -> void:
+	for c: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+		for i in c.mesh.get_surface_count():
+			var src := (c.material_override if c.material_override else c.get_active_material(i)) as StandardMaterial3D
+			if not src or not src.albedo_texture or src.emission_enabled: continue
+			var k := "weather/" + src.albedo_texture.resource_path + str(src.albedo_texture.get_rid().get_id())
+			if not _mats.has(k):
+				var m := ShaderMaterial.new()
+				m.shader = load("res://shaders/scenery.gdshader")
+				m.set_shader_parameter("atlas", src.albedo_texture)
+				for t in ["stone", "rock"]:
+					m.set_shader_parameter(t, load("res://assets/ground/%s.jpg" % t))
+					m.set_shader_parameter(t + "_n", load("res://assets/ground/%s_n.jpg" % t))
+				_mats[k] = m
+			c.set_surface_override_material(i, _mats[k])
+		c.material_override = null

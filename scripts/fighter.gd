@@ -3,7 +3,7 @@ extends CharacterBody3D
 ## One combatant. The machine that controls it simulates movement; everyone else interpolates.
 ## yaw 0 faces +Z. All damage is decided by the server in game.gd.
 
-const LOOKS := ["Knight", "Barbarian", "Rogue_Hooded", "Mage"]
+const LOOK_NAMES := ["Knight", "Huskarl", "Man-at-Arms", "Outlaw"]
 const TEAM_COLORS := [Color(0.3, 0.58, 1.0), Color(1.0, 0.32, 0.3)]
 const MAX_HP := 100
 const WALK := 4.4
@@ -14,6 +14,7 @@ const GRAVITY := 22.0
 const F_BLOCK := 1
 const F_SPRINT := 2
 const F_GROUND := 4
+const HIP := 0.99      # height of the hips when standing
 const RADIUS := 0.45
 const INTERP := 0.1
 
@@ -53,10 +54,15 @@ var dodge_dir := Vector3.ZERO
 var dodge_ready := 0.0
 var knock_until := 0.0
 var combo := 0
+var slow_until := 0.0    # limping from a low kick
+var rooted_until := 0.0  # planted while kicking
+var down_until := 0.0    # knocked off the feet
+var duel := 0            # id of the duel opponent
+var duel_from := 0.0
 
 # server-only bookkeeping
 var sv_atk: Array = []
-var sv_kind := 0
+var sv_move := 0
 var sv_hit_from := 0.0
 var sv_hit_to := 0.0
 var sv_hit_set := {}
@@ -91,7 +97,14 @@ var _trail: MeshInstance3D
 var _trail_pts: Array = []
 var _trail_on := Vector2.ZERO
 var _flash := 0.0
-var _loco := Vector2.ZERO
+var _loco := 0.0
+var _legs := 0.0
+var _still := 1.0
+var _fp := false
+var _stance := "StanceFist"
+var _owed := 0.0
+var _frame := 0
+var _getup := 0.0
 
 
 static func now() -> float:
@@ -142,38 +155,25 @@ func _size_capsule() -> void:
 # --- model and animation ---------------------------------------------------
 
 static func make_body(look_id: int, team_id: int) -> Node3D:
-	var s: String = LOOKS[look_id]
-	var b: Node3D = load("res://assets/characters/%s.glb" % s).instantiate()
-	for c in b.find_children("*", "MeshInstance3D", true, false):
-		if not c.name.begins_with(s.split("_")[0]):
-			c.get_parent().remove_child(c)
-			c.free()
-	Items.retexture(b, "res://assets/characters/%s_%s.png" % [s.to_lower(), ["blue", "red"][team_id]])
-	var ap: AnimationPlayer = b.get_node("AnimationPlayer")
-	for a in ["Idle", "Unarmed_Idle", "2H_Melee_Idle", "Running_A", "Running_Strafe_Left", "Running_Strafe_Right", "Walking_A", "Walking_Backwards", "Blocking", "Jump_Idle", "Sit_Chair_Idle", "Cheer"]:
-		ap.get_animation(a).loop_mode = Animation.LOOP_LINEAR
-	var lib := ap.get_animation_library("")
-	if not lib.has_animation("Couch"):
-		lib.add_animation("Couch", _freeze(ap.get_animation("1H_Melee_Attack_Stab"), 0.62))
+	var b := Warriors.body(look_id, team_id)
+	var ap: AnimationPlayer = b.get_node_or_null("AnimationPlayer")
+	if not ap:
+		ap = AnimationPlayer.new()
+		ap.name = "AnimationPlayer"
+		b.add_child(ap)
+	if not ap.has_animation_library(""): ap.add_animation_library("", _moves())
 	return b
 
 
-## Single-frame pose taken from a clip.
-static func _freeze(src: Animation, t: float) -> Animation:
-	var a := Animation.new()
-	a.length = 0.5
-	a.loop_mode = Animation.LOOP_LINEAR
-	for i in src.get_track_count():
-		var ty := src.track_get_type(i)
-		if ty not in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D]:
-			continue
-		var k := a.add_track(ty)
-		a.track_set_path(k, src.track_get_path(i))
-		match ty:
-			Animation.TYPE_POSITION_3D: a.position_track_insert_key(k, 0, src.position_track_interpolate(i, t))
-			Animation.TYPE_ROTATION_3D: a.rotation_track_insert_key(k, 0, src.rotation_track_interpolate(i, t))
-			Animation.TYPE_SCALE_3D: a.scale_track_insert_key(k, 0, src.scale_track_interpolate(i, t))
-	return a
+static var _lib: AnimationLibrary
+static func _moves() -> AnimationLibrary:
+	if not _lib:
+		var n: Node = load("res://assets/warriors/moves.glb").instantiate()
+		_lib = n.get_node("AnimationPlayer").get_animation_library("")
+		n.free()
+		for a in ["Idle", "Walk", "Jog", "Sprint", "Air", "Dead", "Stance1H", "Low1H", "Stance2H", "StanceFist", "StanceLance", "BlockShield", "Block1H", "Block2H", "BlockFist", "Couch", "Ride", "WalkBack"]:
+			_lib.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+	return _lib
 
 
 static func attach_hand(sk: Skeleton3D, bone: String) -> BoneAttachment3D:
@@ -189,63 +189,59 @@ func _build_body() -> void:
 	skel = body.find_children("*", "Skeleton3D", true, false)[0]
 	for c in body.find_children("*", "MeshInstance3D", true, false):
 		meshes.append(c)
-	hand_r = attach_hand(skel, "handslot.r")
-	hand_l = attach_hand(skel, "handslot.l")
+	hand_r = attach_hand(skel, "handslot_r")
+	hand_l = attach_hand(skel, "handslot_l")
 	aim = AimModifier.new()
 	skel.add_child(aim)
 	anim = body.get_node("AnimationPlayer")
 	nodes = build_tree(anim)
 	tree = nodes.tree
+	tree.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 
 
+const SK := "Rig/Skeleton3D:"
+const LOWER := ["pelvis", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r", "ball_l", "ball_r"]
+const UPPER := ["spine_01", "spine_02", "spine_03", "neck_01", "head", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r"]
+
+
+## Layers, first to last: standing or moving, weapon carried ready, guard, blow, legs that keep moving, air, saddle, whole-body action, death.
 static func build_tree(ap: AnimationPlayer) -> Dictionary:
 	var n := {}
-	var mk := func(a: String) -> AnimationNodeAnimation:
-		var x := AnimationNodeAnimation.new()
-		x.animation = a
-		return x
 	var bt := AnimationNodeBlendTree.new()
-	var sp := AnimationNodeBlendSpace2D.new()
-	n.idle = mk.call("Unarmed_Idle")
-	sp.add_blend_point(n.idle, Vector2.ZERO, -1, "p6893")
-	sp.add_blend_point(mk.call("Walking_A"), Vector2(0, 0.45), -1, "p509")
-	sp.add_blend_point(mk.call("Running_A"), Vector2(0, 1), -1, "p8959")
-	sp.add_blend_point(mk.call("Walking_Backwards"), Vector2(0, -1), -1, "p8985")
-	sp.add_blend_point(mk.call("Running_Strafe_Left"), Vector2(-1, 0), -1, "p9466")
-	sp.add_blend_point(mk.call("Running_Strafe_Right"), Vector2(1, 0), -1, "p6089")
-	bt.add_node("loco", sp)
+	n.idle = _clip("StanceFist")
+	n.carry_anim = _clip("StanceFist")
+	n.guard_anim = _clip("BlockFist")
+	bt.add_node("loco", _strides(n.idle))
 	bt.add_node("loco_ts", AnimationNodeTimeScale.new())
 	bt.connect_node("loco_ts", 0, "loco")
+	bt.add_node("loco2", _strides(_clip("Idle")))
+	bt.add_node("loco2_ts", AnimationNodeTimeScale.new())
+	bt.connect_node("loco2_ts", 0, "loco2")
 	var prev := "loco_ts"
-	n.guard_anim = mk.call("Blocking")
-	for d in [["air", mk.call("Jump_Idle"), false], ["ride", mk.call("Sit_Chair_Idle"), false], ["guard", n.guard_anim, true]]:
-		var b := AnimationNodeBlend2.new()
-		if d[2]:
-			_upper(b)
-		bt.add_node(d[0], b)
-		bt.add_node(d[0] + "_a", d[1])
-		bt.connect_node(d[0], 0, prev)
-		bt.connect_node(d[0], 1, d[0] + "_a")
-		prev = d[0]
-	for d in ["atk", "dead", "full"]:
-		n[d + "_anim"] = mk.call("Death_A_Pose" if d == "dead" else "Hit_A")
-		bt.add_node(d + "_a", n[d + "_anim"])
-		var src: String = d + "_a"
-		if d == "dead":
-			bt.add_node(d, AnimationNodeBlend2.new())
+	for d in [["carry", n.carry_anim, UPPER], ["guard", n.guard_anim, UPPER], ["atk", null, []], ["legs", null, LOWER], ["air", _clip("Air"), LOWER], ["ride", _clip("Ride"), LOWER], ["full", null, []], ["dead", _clip("Dead"), []]]:
+		var node: AnimationNode
+		var src: String = d[0] + "_a"
+		if d[0] in ["atk", "full"]:
+			node = AnimationNodeOneShot.new()
+			node.fadein_time = 0.07
+			node.fadeout_time = 0.18
+			n[d[0] + "_anim"] = _clip("HitChest")
+			bt.add_node(src, n[d[0] + "_anim"])
+			bt.add_node(d[0] + "_ts", AnimationNodeTimeScale.new())
+			bt.connect_node(d[0] + "_ts", 0, src)
+			src = d[0] + "_ts"
 		else:
-			var o := AnimationNodeOneShot.new()
-			o.fadein_time = 0.06
-			o.fadeout_time = 0.16
-			if d == "atk":
-				_upper(o)
-			bt.add_node(d, o)
-			bt.add_node(d + "_ts", AnimationNodeTimeScale.new())
-			bt.connect_node(d + "_ts", 0, src)
-			src = d + "_ts"
-		bt.connect_node(d, 0, prev)
-		bt.connect_node(d, 1, src)
-		prev = d
+			node = AnimationNodeBlend2.new()
+			node.sync = true
+			if d[0] == "legs": src = "loco2_ts"
+			else: bt.add_node(src, d[1])
+		if not d[2].is_empty():
+			node.filter_enabled = true
+			for b in d[2]: node.set_filter_path(SK + b, true)
+		bt.add_node(d[0], node)
+		bt.connect_node(d[0], 0, prev)
+		bt.connect_node(d[0], 1, src)
+		prev = d[0]
 	bt.connect_node("output", 0, prev)
 	var t := AnimationTree.new()
 	t.tree_root = bt
@@ -256,13 +252,23 @@ static func build_tree(ap: AnimationPlayer) -> Dictionary:
 	return n
 
 
-static func _upper(a: AnimationNode) -> void:
-	a.filter_enabled = true
-	for b in ["spine", "chest", "head"]:
-		a.set_filter_path("Rig/Skeleton3D:" + b, true)
-	for s in ["l", "r"]:
-		for b in ["upperarm", "lowerarm", "wrist", "hand", "handslot"]:
-			a.set_filter_path("Rig/Skeleton3D:%s.%s" % [b, s], true)
+static func _clip(a: String, back := false) -> AnimationNodeAnimation:
+	var x := AnimationNodeAnimation.new()
+	x.animation = a
+	if back: x.play_mode = AnimationNodeAnimation.PLAY_MODE_BACKWARD
+	return x
+
+
+## Standing, walking, jogging and sprinting; negative positions step backwards.
+static func _strides(idle: AnimationNodeAnimation) -> AnimationNodeBlendSpace1D:
+	var sp := AnimationNodeBlendSpace1D.new()
+	sp.min_space = -2
+	sp.max_space = 3
+	var i := 0
+	for d in [[idle, 0.0], [_clip("Walk"), 1.0], [_clip("Jog"), 2.0], [_clip("Sprint"), 3.0], [_clip("Walk", true), -1.0], [_clip("Jog", true), -2.0]]:
+		sp.add_blend_point(d[0], d[1], -1, "p%d" % i)
+		i += 1
+	return sp
 
 
 static func shot(n: Dictionary, slot: String, clip: String, scale := 1.0) -> void:
@@ -294,10 +300,19 @@ func _build_tag() -> void:
 
 
 func set_first_person(on: bool) -> void:
-	var mode := GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if on else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	for h: Node3D in [body]:
-		for c in h.find_children("*", "MeshInstance3D", true, false):
-			c.cast_shadow = mode
+	_fp = on
+	aim.first_person = on
+	_show_stance()
+
+
+func _show_stance() -> void:
+	var st := "Low1H" if _fp and _stance == "Stance1H" else _stance
+	nodes.idle.animation = st
+	nodes.carry_anim.animation = st
+
+
+func head_pos() -> Vector3:
+	return skel.global_transform * aim.head_at
 
 
 func equip(w: String, s: String) -> void:
@@ -310,13 +325,16 @@ func equip(w: String, s: String) -> void:
 	hand_r.add_child(Items.model(w, skin))
 	if s != "":
 		hand_l.add_child(shield_model(s, skin))
-	nodes.idle.animation = "2H_Melee_Idle" if Items.WEAPONS[w].two else ("Unarmed_Idle" if w == "fists" and s == "" else "Idle")
+	var style: String = Items.WEAPONS[w].style
+	var st: String = {"One": "Stance1H", "Two": "Stance2H", "Lance": "StanceLance"}.get(style, "StanceFist" if s == "" else "Stance1H")
+	_stance = st
+	_show_stance()
 	game.on_equip(self)
 
 
 static func shield_model(s: String, t: int) -> Node3D:
 	var m := Items.model(s, t)
-	m.position = Vector3(0, 0, 0.16)
+	m.position = Vector3(0, 0, 0.0)
 	return m
 
 
@@ -345,35 +363,61 @@ func can_act() -> bool:
 	return alive and t >= busy_until and t >= stun_until and t >= dodge_until and game.fighting()
 
 
-func try_attack(kind: int) -> bool:
+func try_attack(move: int, heavy := false) -> bool:
 	if not can_act():
 		return false
-	if kind == 1 and in_block and shield != "" and not mount:
-		kind = 2
-	var a := Items.attack(weapon, kind)
-	if stamina < a[6] * 0.5:
+	if in_block and shield != "" and not mount and move < Items.BASH and game.allowed(self, Items.BASH):
+		move = Items.BASH
+	if not game.allowed(self, move):
+		if is_local: game.hud.refuse(move)
+		return false
+	if stamina < Items.attack(weapon, move, heavy)[Items.COST] * 0.5:
 		if is_local:
 			game.hud.flash_stamina()
 		return false
-	combo += 1
-	play_attack(kind, combo)
-	if is_bot: game.sv_attack(id, kind, combo)
-	else: game.c_attack.rpc_id(1, kind, combo)
+	play_attack(move, heavy)
+	if is_bot: game.sv_attack(id, move, heavy)
+	else: game.c_attack.rpc_id(1, move, heavy)
 	return true
 
 
-func play_attack(kind: int, idx: int) -> void:
-	var a := Items.attack(weapon, kind)
-	var clip: String = a[0][idx % a[0].size()]
-	busy_until = now() + a[2]
-	combo = idx
-	var s: float = Items.IMPACT[clip] / a[1]
-	var slot := "full" if clip.ends_with("Kick") or (clip.ends_with("Spin") and not mount) else "atk"
-	shot(nodes, slot, clip, s)
-	_trail_on = Vector2(now() + a[1] * 0.45, now() + a[1] + 0.12) if weapon != "fists" and kind != 2 else Vector2.ZERO
-	Sfx.at(Items.WEAPONS[weapon].sound, global_position + Vector3.UP, 0.0 if is_local else -4.0)
+## Picks the kick that suits the moment: d is the movement input.
+func try_kick(d: Vector2, sweep := false) -> bool:
+	var m := Items.FRONT
+	var foe: Fighter = game.nearest_foe(self, 1.9)
+	if sweep: m = Items.SWEEP
+	elif not grounded or (sprinting and hspeed_now() > 5.0): m = Items.FLY
+	elif foe and foe.is_down(): m = Items.STOMP
+	elif absf(d.x) > 0.5: m = Items.ROUND
+	elif d.y < -0.1: m = Items.LOW
+	elif d.y > 0.1 and foe and foe.global_position.distance_to(global_position) < 1.45: m = Items.KNEE
+	return try_attack(m)
+
+
+func hspeed_now() -> float:
+	return Vector2(velocity.x, velocity.z).length()
+
+
+func is_down() -> bool:
+	return now() < down_until
+
+
+func play_attack(move: int, heavy: bool) -> void:
+	var a := Items.attack(weapon, move, heavy)
+	busy_until = now() + a[Items.TOTAL]
+	combo += 1
+	var s: float = Items.IMPACT / a[Items.WIND]
+	var kick := Items.is_kick(move)
+	var slot := "full" if kick else "atk"
+	shot(nodes, slot, a[Items.CLIP], s)
+	if kick:
+		rooted_until = now() + a[Items.WIND] + 0.16
+		if controlled and move in [Items.FLY, Items.KNEE, Items.FRONT, Items.ROUND]:
+			velocity = dir_of(yaw) * {Items.FLY: 8.5, Items.KNEE: 4.0, Items.FRONT: 3.0, Items.ROUND: 2.5}[move] + Vector3.UP * (4.2 if move == Items.FLY and grounded else maxf(velocity.y, 0.0) * 0.4)
+	_trail_on = Vector2(now() + a[Items.WIND] * 0.7, now() + a[Items.WIND] * 1.35) if weapon != "fists" and move < Items.BASH else Vector2.ZERO
+	Sfx.at("swing_fist" if kick or move == Items.BASH else Items.WEAPONS[weapon].sound, global_position + Vector3.UP, 0.0 if is_local else -4.0)
 	if is_local:
-		game.ctl.on_attack(slot, clip, s)
+		game.ctl.on_attack(slot, a[Items.CLIP], s)
 
 
 func try_dodge(local_dir: Vector2) -> void:
@@ -395,7 +439,8 @@ func try_dodge(local_dir: Vector2) -> void:
 
 
 func play_dodge(k: int) -> void:
-	shot(nodes, "full", ["Dodge_Forward", "Dodge_Left", "Dodge_Right", "Dodge_Backward"][k], 1.0)
+	if k == 0: shot(nodes, "full", "Roll", 2.6)
+	else: _legs = [0.0, 1.3, -1.3, 0.0][k]
 	Sfx.at("dodge", global_position)
 
 
@@ -411,17 +456,22 @@ func push(v: Vector3, stun: float) -> void:
 		stun_until = maxf(stun_until, now() + stun)
 
 
-func show_hit(stun: float) -> void:
+func show_hit(stun: float, fx := 0) -> void:
 	_flash = 1.0
-	if alive and stun > 0.0:
-		busy_until = 0.0
-		tree["parameters/atk/request"] = AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT
-		if stun > 0.6:
-			shot(nodes, "full", "Hit_B", 0.87 / stun)
-		else:
-			shot(nodes, "atk", "Hit_A", 1.4)
-		if is_local:
-			game.ctl.on_attack("atk", "Hit_A", 1.4)
+	var t := now()
+	if fx == Items.SLOW: slow_until = t + 2.0
+	if not alive or stun <= 0.0: return
+	busy_until = 0.0
+	rooted_until = 0.0
+	tree["parameters/atk/request"] = AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT
+	if fx == Items.DOWN and not mount:
+		down_until = t + stun
+		_getup = t + stun - 0.75
+		shot(nodes, "full", "Knockdown", 1.3)
+	else:
+		shot(nodes, "atk", "HitHead" if stun > 0.6 else "HitChest", 0.4 / minf(stun, 0.7) if stun > 0.6 else 1.0)
+	if is_local:
+		game.ctl.on_attack("atk", "HitChest", 1.0)
 
 
 func die() -> void:
@@ -431,7 +481,8 @@ func die() -> void:
 	shape.set_deferred("disabled", true)
 	tree["parameters/atk/request"] = AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT
 	tree["parameters/dead/blend_amount"] = 1.0
-	shot(nodes, "full", "Death_A", 1.0)
+	_getup = 0.0
+	shot(nodes, "full", "Death", 1.5)
 	Sfx.at("death", global_position)
 
 
@@ -455,6 +506,11 @@ func respawn(pos: Vector3, y: float, ep: int) -> void:
 	busy_until = 0
 	stun_until = 0
 	dodge_until = 0
+	slow_until = 0
+	rooted_until = 0
+	down_until = 0
+	_getup = 0
+	duel = 0
 	snaps.clear()
 	shape.set_deferred("disabled", false)
 	tree["parameters/dead/blend_amount"] = 0.0
@@ -514,17 +570,18 @@ func _simulate(delta: float) -> void:
 		velocity = dir_of(byaw) * hspeed
 	else:
 		byaw = yaw
-		sprinting = in_sprint and mv.y > 0.5 and not blocking and not acting and stamina > 2.0
+		sprinting = in_sprint and mv.y > 0.5 and not blocking and not acting and stamina > 2.0 and t > slow_until
 		var sp := SPRINT if sprinting else WALK
 		sp *= Items.WEAPONS[weapon].move * (Items.SHIELDS[shield].move if shield != "" else 1.0)
 		if mv.y < 0: sp *= 0.8
 		if blocking: sp *= 0.55
-		if acting: sp *= 0.7
+		if acting: sp *= 0.75
+		if t < slow_until: sp *= 0.55
 		var target := wish * sp
 		var hv := Vector3(velocity.x, 0, velocity.z)
 		if t < dodge_until:
 			hv = dodge_dir * 9.5
-		elif t < knock_until:
+		elif t < knock_until or t < rooted_until:
 			hv = hv.lerp(Vector3.ZERO, 1.0 - exp(-4.0 * delta))
 		else:
 			hv = hv.lerp(target, 1.0 - exp(-(13.0 if grounded else 3.0) * delta))
@@ -581,37 +638,74 @@ func _process(delta: float) -> void:
 		moved = Vector3.ZERO
 	ground_vel = ground_vel.lerp(Vector3(moved.x, 0, moved.z), 1.0 - exp(-14.0 * delta))
 	var sp := ground_vel.length()
+	var ground := sp
 	body.rotation.y = byaw
+	var f := dir_of(byaw)
+	var fwd := ground_vel.dot(f)
+	var left := ground_vel.dot(Vector3(f.z, 0, -f.x))
+	var e := 1.0 - exp(-14.0 * delta)
 	if mount:
 		mount.global_position = global_position
 		mount.rotation.y = byaw
 		mount.airborne = not grounded
-		body.position = Vector3(0, Horse.SADDLE - 0.4 + absf(sin(mount.gait)) * 0.09 * clampf(sp / 12.0, 0, 1), 0) - dir_of(byaw) * 0.12
+		body.position = Vector3(0, Horse.SADDLE + mount.bounce() - HIP + 0.08, 0) + f * Horse.SEAT
+		sp = 0.0
 	else:
 		body.position = Vector3.ZERO
+	# the hips turn towards the direction of travel; beyond a quarter turn the legs step backwards instead
+	var back := fwd < -0.25 * absf(left) - 0.1
+	var hips := 0.0
+	if sp > 0.6: hips = atan2(-left, -fwd) if back else atan2(left, fwd)
+	_legs = lerp_angle(_legs, clampf(hips, -1.5, 1.5), 1.0 - exp(-11.0 * delta))
+	var g := 0.0
+	if sp > 0.3: g = sp / 1.4 if sp < 1.4 else (1.0 + (sp - 1.4) / 2.8 if sp < 4.2 else 2.0 + (sp - 4.2) / 2.6)
+	_loco = lerpf(_loco, -minf(g, 2.0) if back else minf(g, 3.0), 1.0 - exp(-12.0 * delta))
+	var pace := absf(_loco)
+	var natural := 1.4 * pace if pace < 1.0 else (1.4 + (pace - 1.0) * 2.8 if pace < 2.0 else 4.2 + (pace - 2.0) * 2.6)
+	var rate := clampf(sp / maxf(natural, 0.8), 0.7, 1.4) if sp > 0.5 else 1.0
+	_still = lerpf(_still, 1.0 if sp < 0.7 else 0.0, e)
+	for l in ["loco", "loco2"]:
+		_param(l + "/blend_position", _loco)
+		_param(l + "_ts/scale", rate)
+	_param("legs/blend_amount", 1.0 - _still)
+	_param("carry/blend_amount", (1.0 - _still) * lerpf(1.0, 0.45, clampf(pace - 2.0, 0, 1)) if not mount else 1.0)
+	var whole: bool = tree["parameters/full/active"]
+	aim.legs = _legs * (0.0 if whole or not alive or mount else 1.0)
 	aim.yaw = clampf(angle_difference(byaw, yaw), -1.9, 1.9) if mount and alive else 0.0
-	aim.pitch = clampf(pitch, -0.9, 0.9) if alive else 0.0
-	if mount and weapon == "lance" and blocking: aim.pitch -= 0.6
-	aim.ride = 1.0 if mount else 0.0
-	var f := dir_of(byaw)
-	var l := Vector2(ground_vel.dot(Vector3(-f.z, 0, f.x)), ground_vel.dot(f)) / WALK
-	if l.y > 0: l.y = minf(l.y * 0.8, 1.0)
-	_loco = _loco.lerp(l.limit_length(1.0), 1.0 - exp(-12.0 * delta))
-	var e := 1.0 - exp(-14.0 * delta)
-	_param("loco/blend_position", _loco)
-	_param("loco_ts/scale", clampf(sp / 5.2, 0.9, 1.5) if sp > 0.5 else 1.0)
+	aim.pitch = clampf(pitch, -0.9, 0.9) if alive and not whole else 0.0
 	_param("air/blend_amount", lerpf(tree["parameters/air/blend_amount"], 0.0 if grounded or mount else 1.0, e))
 	_param("ride/blend_amount", 1.0 if mount else 0.0)
 	var couch := weapon == "lance" and mount != null
-	nodes.guard_anim.animation = "Couch" if couch else "Blocking"
+	nodes.guard_anim.animation = "Couch" if couch else ("BlockShield" if shield != "" else {"Two": "Block2H", "One": "Block1H", "Lance": "Block2H"}.get(Items.WEAPONS[weapon].style, "BlockFist"))
+	if _fp:
+		var up: Vector2 = {"One": Vector2(0.45, 0.45), "Two": Vector2(0.32, 0.32), "Lance": Vector2(0.45, 0.12)}.get(Items.WEAPONS[weapon].style, Vector2(0.62, 0.62))
+		if shield != "": up.x = 0.0 if blocking else (-0.7 if weapon == "lance" else -0.1)
+		aim.lift = aim.lift.lerp(up, e)
 	_param("guard/blend_amount", lerpf(tree["parameters/guard/blend_amount"], 1.0 if blocking else 0.0, e))
-	_steps(sp * delta, sp)
+	if _getup > 0.0 and now() > _getup:
+		_getup = 0.0
+		if alive: shot(nodes, "full", "GetUp", 1.9)
+	_animate(delta)
+	_steps(ground * delta, ground)
 	_draw_trail()
 	_update_tag()
 	if _flash > 0.0:
 		_flash = maxf(0.0, _flash - delta * 5.0)
 		for m in meshes:
 			m.material_overlay = game.flash_mat if _flash > 0.25 else null
+
+
+## Moves the skeleton. Distant fighters are animated in fewer, larger steps.
+func _animate(delta: float) -> void:
+	if Net.headless: return
+	_owed += delta
+	_frame += 1
+	var cam := get_viewport().get_camera_3d()
+	var d := cam.global_position.distance_to(global_position) if cam else 0.0
+	var every := 1 if d < 22.0 else (2 if d < 45.0 else 3)
+	if (_frame + id) % every == 0:
+		tree.advance(_owed)
+		_owed = 0.0
 
 
 func _param(p: String, v: Variant) -> void:
@@ -634,9 +728,9 @@ func _draw_trail() -> void:
 	var t := now()
 	if t > _trail_on.x and t < _trail_on.y and alive and not (is_local and game.ctl.first_person):
 		var x := hand_r.global_transform
-		var tip: float = {"lance": 3.1, "greatsword": 1.95, "katana": 1.7, "rapier": 1.8, "axe": 1.3, "falchion": 1.2}.get(weapon, 1.4)
+		var tip: float = Items.WEAPONS[weapon].tip
 		_trail_pts.append([t, x * Vector3(0, tip * 0.35, 0), x * Vector3(0, tip, 0)])
-	while not _trail_pts.is_empty() and t - _trail_pts[0][0] > 0.14:
+	while not _trail_pts.is_empty() and t - _trail_pts[0][0] > 0.11:
 		_trail_pts.pop_front()
 	im.clear_surfaces()
 	if _trail_pts.size() < 2:
@@ -644,16 +738,16 @@ func _draw_trail() -> void:
 	_trail.global_transform = Transform3D.IDENTITY
 	im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	for p in _trail_pts:
-		var al: float = clampf(1.0 - (t - p[0]) / 0.14, 0, 1)
+		var al: float = clampf(1.0 - (t - p[0]) / 0.11, 0, 1)
 		im.surface_set_color(Color(1, 1, 1, 0.0))
 		im.surface_add_vertex(p[1])
-		im.surface_set_color(Color(1, 1, 1, al * 0.5))
+		im.surface_set_color(Color(1, 1, 1, al * 0.28))
 		im.surface_add_vertex(p[2])
 	im.surface_end()
 
 
 func _update_tag() -> void:
-	var h := 2.55 + (Horse.SADDLE - 0.45 if mount else 0.0)
+	var h := 2.12 + (Horse.SADDLE - 0.85 if mount else 0.0)
 	tag.position.y = h + 0.22
 	bar.position.y = h
 	var cam := get_viewport().get_camera_3d()

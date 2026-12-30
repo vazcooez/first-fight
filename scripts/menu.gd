@@ -59,7 +59,7 @@ func _main() -> void:
 	n.max_length = 16
 	n.text_changed.connect(func(s): Cfg.pname = s)
 	_box.add_child(UI.row("Name", n, 110))
-	_box.add_child(UI.row("Fighter", UI.options(["Knight", "Barbarian", "Ranger", "Sorcerer"], Cfg.look, func(i): Cfg.look = i; _preview()), 110))
+	_box.add_child(UI.row("Fighter", UI.options(Fighter.LOOK_NAMES, Cfg.look, func(i): Cfg.look = i; _preview()), 110))
 	_box.add_child(UI.row("Team", UI.options(["Auto", "Blue", "Red"], Cfg.team + 1, func(i): Cfg.team = i - 1; _preview()), 110))
 	_box.add_child(HSeparator.new())
 	var hint := UI.label(Game.MODE_HINTS[Cfg.mode], 17, Color(0.75, 0.72, 0.65))
@@ -78,7 +78,7 @@ func _main() -> void:
 func _go(mode: String, o: Dictionary) -> void:
 	Cfg.save()
 	Net.listen(false)
-	o.merge({bots = Cfg.bots, limit = Cfg.score_limit, map = Cfg.map, mode = Cfg.mode, name = "%s's battle" % Cfg.pname})
+	o.merge({bots = Cfg.bots, limit = Cfg.score_limit, map = Cfg.map, mode = Cfg.mode, rules = Cfg.rules(), name = "%s's battle" % Cfg.pname})
 	message("Entering the field...")
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -90,13 +90,29 @@ func _host() -> void:
 	_box.add_child(UI.label("Host %s" % Game.MODES[Cfg.mode], 28, UI.GOLD, true))
 	var bl := UI.label(str(Cfg.bots), 20)
 	bl.custom_minimum_size.x = 34
-	var br := UI.row("Bots to fill with", UI.slider(0, 15, 1, Cfg.bots, func(v): Cfg.bots = int(v); bl.text = str(int(v))))
+	var br := UI.row("Bots to fill with", UI.slider(0, Net.MAX_PLAYERS - 1, 1, Cfg.bots, func(v): Cfg.bots = int(v); bl.text = str(int(v))))
 	br.add_child(bl)
 	_box.add_child(br)
 	var limits := [150, 300, 500, 1000]
 	if Cfg.mode != Game.SIEGE:
 		var names := ["10", "20", "30", "50"] if Cfg.mode == Game.FREE else ["150", "300", "500", "1000"]
 		_box.add_child(UI.row("Kills to win" if Cfg.mode == Game.FREE else "Score to win", UI.options(names, maxi(0, limits.find(Cfg.score_limit)), func(i): Cfg.score_limit = limits[i])))
+	_box.add_child(UI.label("Allowed in battle", 21, UI.GOLD))
+	var checks := HBoxContainer.new()
+	checks.add_theme_constant_override("separation", 22)
+	_box.add_child(checks)
+	for d in [["Fists", "allow_fists"], ["Weapons", "allow_weapons"], ["Feet and legs", "allow_kicks"]]:
+		var c := CheckBox.new()
+		c.text = d[0]
+		c.button_pressed = Cfg.get(d[1])
+		c.toggled.connect(func(v):
+			Cfg.set(d[1], v)
+			# a fight needs at least one way to fight
+			if Cfg.rules() == 0:
+				Cfg.set(d[1], true)
+				c.set_pressed_no_signal(true)
+				message("Allow at least one way to fight."))
+		checks.add_child(c)
 	var up := UI.check(false, func(_v): pass)
 	_box.add_child(UI.row("Open to internet", up))
 	var ips := Net.lan_ips()
@@ -142,7 +158,7 @@ func _list() -> void:
 	if Net.servers.is_empty():
 		_servers.add_child(UI.label("Looking for games on your network...", 18, Color(0.75, 0.72, 0.65)))
 	for s in Net.servers.values():
-		_servers.add_child(UI.button("%s   %s   %d playing" % [s.name, s.map, s.players], func(): _go("join", {ip = s.ip, port = s.port})))
+		_servers.add_child(UI.button("%s   %s   %d of %d playing" % [s.name, s.map, s.players, Net.MAX_PLAYERS], func(): _go("join", {ip = s.ip, port = s.port})))
 
 
 func _settings() -> void:
@@ -187,6 +203,11 @@ func _scene() -> void:
 	g.mesh = pm
 	var gm := ShaderMaterial.new()
 	gm.shader = load("res://shaders/terrain.gdshader")
+	gm.set_shader_parameter("plain", true)
+	gm.set_shader_parameter("ground_tex", load("res://assets/ground/grass.jpg"))
+	gm.set_shader_parameter("ground_nor", load("res://assets/ground/grass_n.jpg"))
+	gm.set_shader_parameter("dirt_tex", load("res://assets/ground/dirt.jpg"))
+	gm.set_shader_parameter("dirt_nor", load("res://assets/ground/dirt_n.jpg"))
 	g.material_override = gm
 	add_child(g)
 	for d in [["buildings/building_castle_blue", Vector3(-9, 0, -46), 20, 8.0], ["buildings/building_castle_red", Vector3(38, 0, -44), -25, 8.0], ["nature/mountain_B_grass_trees", Vector3(12, -2, -95), 0, 26.0],
@@ -196,17 +217,18 @@ func _scene() -> void:
 		n.position = d[1]
 		n.rotation_degrees.y = d[2]
 		n.scale = Vector3.ONE * d[3]
+		Items.weather(n)
 		add_child(n)
 	var h := Horse.new()
 	h.setup(3, Vector3(4.4, 0, -2.6), -0.75, 2)
 	add_child(h)
 	add_child(_cam)
-	_cam.position = Vector3(0.2, 1.7, 4.6)
+	_cam.position = Vector3(0.2, 1.5, 3.9)
 	_cam.fov = 52
-	_cam.look_at(Vector3(0.9, 1.3, 0))
+	_cam.look_at(Vector3(0.75, 1.0, 0))
 	_cam.current = true
 	add_child(_pivot)
-	_pivot.position = Vector3(2.3, 0, 0)
+	_pivot.position = Vector3(1.85, 0, 0)
 	_preview()
 
 
@@ -218,10 +240,10 @@ func _preview() -> void:
 	_pivot.add_child(_pre)
 	_pivot.rotation.y = -0.3
 	var sk: Skeleton3D = _pre.find_children("*", "Skeleton3D", true, false)[0]
-	Fighter.attach_hand(sk, "handslot.r").add_child(Items.model(["sword", "axe", "falchion", "rapier"][Cfg.look], team))
+	Fighter.attach_hand(sk, "handslot_r").add_child(Items.model(["sword", "axe", "mace", "falchion"][Cfg.look], team))
 	if Cfg.look != 1:
-		Fighter.attach_hand(sk, "handslot.l").add_child(Fighter.shield_model(["kite", "", "round", "spiked"][Cfg.look], team))
-	_pre.get_node("AnimationPlayer").play("2H_Melee_Idle" if Cfg.look == 1 else "Idle")
+		Fighter.attach_hand(sk, "handslot_l").add_child(Fighter.shield_model(["tower", "", "kite", "round"][Cfg.look], team))
+	_pre.get_node("AnimationPlayer").play("Stance2H" if Cfg.look == 1 else "Low1H")
 
 
 func _process(delta: float) -> void:

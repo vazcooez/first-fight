@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs a 20 second bot match without graphics. Fails on any script error or if nobody moves.
 cd "$(dirname "$0")/.." || exit 1
-out=$(timeout 90 godot --headless -- --server --port 24799 --bots 8 --map "${1:-0}" --mode "${2:-0}" --probe 20 2>&1)
+out=$(timeout 90 godot --headless -- --server --port "${PORT:-24799}" --bots 8 --map "${1:-0}" --mode "${2:-0}" --probe 20 2>&1)
 code=$?
 echo "$out"
 [ $code -eq 0 ] || { echo "Match exited with code $code"; exit 1; }

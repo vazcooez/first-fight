@@ -23,7 +23,7 @@ func _process(d: float) -> void:
 			prev[f.id] = f.global_position
 	if t - last > 5.0 and g:
 		last = t
-		print("%s/%s att=%d stage=%d rd=%d " % [Game.MODES[g.mode], g.world.m.name if g.world else "", g.attacker, g.stage, g.siege_round], "t=%.0f fps=%d worst=%.3f state=%d score=%s flag=%d prog=%.2f items=%d" % [t, frames / t, maxstep, g.state, g.score, g.flag_owner, g.flag_prog, g.items.size()])
+		print("%s/%s att=%d stage=%d rd=%d " % [Game.MODES[g.mode], g.world.m.name if g.world else "", g.attacker, g.stage, g.siege_round], "t=%.0f players=%d duels=%d fps=%d worst=%.3f state=%d score=%s flag=%d prog=%.2f items=%d" % [t, g.players.size(), g.duels.size(), frames / t, maxstep, g.state, g.score, g.flag_owner, g.flag_prog, g.items.size()])
 		maxstep = 0
 	if t > end:
 		if g:

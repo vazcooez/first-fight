@@ -74,7 +74,7 @@ func pickup(item: String, pos: Vector3) -> Node3D:
 	var r := Node3D.new()
 	r.position = pos
 	var m := Items.model(item)
-	m.position.y = 1.0 if Items.is_shield(item) else (0.95 if item != "lance" else 1.0)
+	m.position.y = 0.95 if Items.is_shield(item) else (0.75 if item != "lance" else 0.9)
 	m.rotation_degrees.z = 0.0 if Items.is_shield(item) else 28.0
 	r.add_child(m)
 	var ring := MeshInstance3D.new()
@@ -93,6 +93,41 @@ func pickup(item: String, pos: Vector3) -> Node3D:
 	r.add_child(ring)
 	add_child(r)
 	return r
+
+
+## A glowing circle on the ground with four pennon poles, marking a duel.
+func ring(at: Vector3, r: float, c: Color) -> Node3D:
+	if Net.headless: return null
+	var n := Node3D.new()
+	add_child(n)
+	n.global_position = at
+	var mt := StandardMaterial3D.new()
+	mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mt.vertex_color_use_as_albedo = true
+	mt.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var w: World = game.world
+	var pt := func(k: int, up: float) -> Vector3:
+		var a := TAU * k / 72.0
+		var p := at + Vector3(cos(a), 0, sin(a)) * r
+		var h := w.height(p.x, p.z)
+		return Vector3(p.x - at.x, (h if absf(h - at.y) < 3.0 else at.y) - at.y + up, p.z - at.z)
+	for k in 72:
+		for v in [[k, 0.0, 0.9], [k + 1, 0.0, 0.9], [k + 1, 0.9, 0.0], [k, 0.0, 0.9], [k + 1, 0.9, 0.0], [k, 0.9, 0.0]]:
+			st.set_color(Color(c, v[2]))
+			st.add_vertex(pt.call(v[0], v[1]))
+	var m := MeshInstance3D.new()
+	m.mesh = st.commit()
+	m.material_override = mt
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.add_child(m)
+	for k in 4:
+		var l := Items.model("lance", k % 2)
+		l.position = pt.call(k * 18 + 9, 0.35)
+		n.add_child(l)
+	return n
 
 
 func _process(delta: float) -> void:

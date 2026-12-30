@@ -2,12 +2,14 @@ class_name Horse
 extends StaticBody3D
 ## A rideable horse. While ridden it follows its rider; the server owns hp and rider.
 
-const SADDLE := 1.44
+const SADDLE := 1.52
+const SEAT := -0.10      # the rider sits this far ahead of the middle
 const MAX_HP := 160
+# coat, mane
 const COATS := [
-	[Color(0.45, 0.26, 0.15), Color(0.14, 0.09, 0.07)], [Color(0.86, 0.83, 0.77), Color(0.62, 0.6, 0.58)],
-	[Color(0.2, 0.17, 0.17), Color(0.08, 0.07, 0.08)], [Color(0.68, 0.45, 0.24), Color(0.93, 0.86, 0.7)],
-	[Color(0.55, 0.53, 0.53), Color(0.2, 0.2, 0.22)], [Color(0.36, 0.17, 0.11), Color(0.12, 0.07, 0.06)],
+	[Color(0.20, 0.105, 0.055), Color(0.035, 0.028, 0.024)], [Color(0.42, 0.40, 0.37), Color(0.34, 0.32, 0.29)],
+	[Color(0.045, 0.038, 0.035), Color(0.022, 0.02, 0.02)], [Color(0.30, 0.165, 0.075), Color(0.50, 0.40, 0.26)],
+	[Color(0.25, 0.245, 0.24), Color(0.07, 0.07, 0.075)], [Color(0.13, 0.06, 0.035), Color(0.03, 0.022, 0.02)],
 ]
 
 var hid := 0
@@ -25,11 +27,9 @@ var airborne := false
 var _last := Vector3.ZERO
 var _t := 0.0
 var _fall := 0.0
-var _legs: Array[Node3D] = []
-var _knees: Array[Node3D] = []
-var _neck: Node3D
-var _tail: Node3D
-var _barrel := Node3D.new()
+var _sk: Skeleton3D
+var _b := {}
+var _model: Node3D
 var _shape := CollisionShape3D.new()
 
 
@@ -60,82 +60,59 @@ func gallop_step() -> bool:
 	return speed > 3.0
 
 
+## How far the back rises at this point of the stride.
+func bounce() -> float:
+	return absf(sin(gait)) * 0.09 * clampf(speed / 12.0, 0.0, 1.0)
+
+
 # --- model -----------------------------------------------------------------
 
-## Skins a tube through [centre, half-width, half-height] rings.
-static func loft(rings: Array, sides := 8) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_smooth_group(-1)
-	var pts := []
-	for i in rings.size():
-		var a: Vector3 = rings[maxi(i - 1, 0)][0]
-		var b: Vector3 = rings[mini(i + 1, rings.size() - 1)][0]
-		var dir := (b - a).normalized()
-		var up := dir.cross(Vector3.RIGHT).normalized()
-		var row := []
-		for s in sides:
-			var ang := TAU * (s + 0.5) / sides
-			row.append(rings[i][0] + Vector3.RIGHT * cos(ang) * rings[i][1] + up * sin(ang) * rings[i][2])
-		pts.append(row)
-	for i in rings.size() - 1:
-		for s in sides:
-			var n := (s + 1) % sides
-			for v in [pts[i][s], pts[i + 1][s], pts[i + 1][n], pts[i][s], pts[i + 1][n], pts[i][n]]:
-				st.add_vertex(v)
-	for s in range(1, sides - 1):
-		for v in [pts[0][0], pts[0][s], pts[0][s + 1]]:
-			st.add_vertex(v)
-		for v in [pts[-1][0], pts[-1][s + 1], pts[-1][s]]:
-			st.add_vertex(v)
-	st.generate_normals()
-	return st.commit()
-
-
 func _build(coat: Array, team: int) -> void:
-	var body := Items.mat(coat[0]).duplicate() as StandardMaterial3D
-	body.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var dark := Items.mat(coat[1]).duplicate() as StandardMaterial3D
-	dark.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var cloth := Items.mat([Color(0.16, 0.4, 0.88), Color(0.85, 0.16, 0.17), Color(0.85, 0.65, 0.25)][team])
-	var leather := Items.mat(Color(0.33, 0.17, 0.1))
-	add_child(_barrel)
-	var b := _barrel
-	Items.part(b, loft([
-		[Vector3(0, 1.12, -0.98), 0.16, 0.2], [Vector3(0, 1.12, -0.82), 0.36, 0.38], [Vector3(0, 1.08, -0.45), 0.42, 0.42],
-		[Vector3(0, 1.03, 0.05), 0.4, 0.4], [Vector3(0, 1.08, 0.5), 0.4, 0.42], [Vector3(0, 1.13, 0.8), 0.3, 0.36], [Vector3(0, 1.16, 0.95), 0.14, 0.2]], 10), Vector3.ZERO, body)
-	# caparison and saddle
-	Items.part(b, loft([[Vector3(0, 1.07, -0.62), 0.5, 0.49], [Vector3(0, 1.0, -0.1), 0.5, 0.52], [Vector3(0, 1.05, 0.42), 0.49, 0.5]], 10), Vector3.ZERO, cloth)
-	Items.part(b, loft([[Vector3(0, 1.5, -0.44), 0.24, 0.2], [Vector3(0, 1.46, -0.3), 0.32, 0.12], [Vector3(0, 1.46, 0.12), 0.28, 0.11], [Vector3(0, 1.52, 0.24), 0.14, 0.17]]), Vector3.ZERO, leather)
-	# neck and head pivot at the withers
-	_neck = Node3D.new()
-	_neck.position = Vector3(0, 1.28, 0.72)
-	b.add_child(_neck)
-	Items.part(_neck, loft([[Vector3(0, -0.2, -0.05), 0.24, 0.36], [Vector3(0, 0.25, 0.22), 0.18, 0.26], [Vector3(0, 0.68, 0.42), 0.14, 0.19], [Vector3(0, 0.86, 0.5), 0.1, 0.13]]), Vector3.ZERO, body)
-	Items.part(_neck, loft([[Vector3(0, 0.86, 0.34), 0.13, 0.14], [Vector3(0, 0.82, 0.52), 0.18, 0.2], [Vector3(0, 0.7, 0.78), 0.14, 0.16], [Vector3(0, 0.58, 1.02), 0.11, 0.12]]), Vector3.ZERO, body)
-	Items.part(_neck, loft([[Vector3(0, 0.585, 1.0), 0.12, 0.13], [Vector3(0, 0.53, 1.14), 0.1, 0.1]]), Vector3.ZERO, dark)
-	Items.part(_neck, loft([[Vector3(0, 0.665, 0.84), 0.15, 0.165], [Vector3(0, 0.645, 0.88), 0.147, 0.162]]), Vector3.ZERO, leather)
-	Items.part(_neck, loft([[Vector3(0, 1.0, 0.44), 0.05, 0.1], [Vector3(0, 0.84, 0.28), 0.06, 0.13], [Vector3(0, 0.5, 0.1), 0.06, 0.14], [Vector3(0, 0.1, -0.16), 0.05, 0.12]], 6), Vector3.ZERO, dark)
-	for sx in [-1.0, 1.0]:
-		Items.part(_neck, Items.cyl(0.0, 0.065, 0.2, 5), Vector3(0.1 * sx, 1.06, 0.4), body, Vector3(-8, 0, -12 * sx))
-		Items.part(_neck, Items.box(0.03, 0.075, 0.075), Vector3(0.165 * sx, 0.84, 0.6), Items.mat(Color(0.04, 0.03, 0.03), 0, 0.2))
-	_tail = Node3D.new()
-	_tail.position = Vector3(0, 1.3, -0.95)
-	b.add_child(_tail)
-	Items.part(_tail, loft([[Vector3(0, 0, 0.03), 0.06, 0.06], [Vector3(0, -0.12, -0.2), 0.1, 0.1], [Vector3(0, -0.5, -0.32), 0.12, 0.12], [Vector3(0, -0.85, -0.3), 0.03, 0.03]], 6), Vector3.ZERO, dark)
-	for z in [0.62, -0.68]:
-		for sx in [-1.0, 1.0]:
-			var hip := Node3D.new()
-			hip.position = Vector3(0.24 * sx, 0.98, z)
-			b.add_child(hip)
-			Items.part(hip, loft([[Vector3(0, 0.12, 0), 0.15, 0.2], [Vector3(0, -0.2, 0), 0.12, 0.15], [Vector3(0, -0.5, 0), 0.08, 0.09]]), Vector3.ZERO, body)
-			var knee := Node3D.new()
-			knee.position.y = -0.46
-			hip.add_child(knee)
-			Items.part(knee, loft([[Vector3(0, 0.05, 0), 0.085, 0.09], [Vector3(0, -0.34, 0), 0.07, 0.075]]), Vector3.ZERO, body)
-			Items.part(knee, Items.cyl(0.085, 0.125, 0.18), Vector3(0, -0.42, 0.02), dark)
-			_legs.append(hip)
-			_knees.append(knee)
+	_model = load("res://assets/horse/horse.glb").instantiate()
+	add_child(_model)
+	_sk = _model.find_children("*", "Skeleton3D", true, false)[0]
+	for i in _sk.get_bone_count():
+		_b[_sk.get_bone_name(i)] = i
+	for mi: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+		for i in mi.mesh.get_surface_count():
+			mi.set_surface_override_material(i, _material(mi.mesh.surface_get_material(i).resource_name, coat, team))
+
+
+static var _mats := {}
+static func _material(n: String, coat: Array, team: int) -> Material:
+	var k := [n, coat[0], team]
+	if _mats.has(k): return _mats[k]
+	var m: Material
+	match n:
+		"steel": m = Warriors.steel()
+		"leather": m = Warriors.material("leather", "", 0)
+		"team":
+			m = Warriors.material("wool_team", "", mini(team, 1)).duplicate()
+			if team == 2: m.albedo_color = Color(0.30, 0.22, 0.10)
+		_:
+			var s := StandardMaterial3D.new()
+			s.vertex_color_use_as_albedo = true
+			s.albedo_color = {"coat": coat[0], "hair": coat[1], "hoof": Color(0.10, 0.08, 0.065)}.get(n, Color(0.012, 0.008, 0.006))
+			s.roughness = {"eye": 0.08, "coat": 0.66, "hair": 0.6}.get(n, 0.7)
+			if n == "coat":
+				s.detail_enabled = false
+				s.rim_enabled = true
+				s.rim = 0.25
+				s.rim_tint = 0.8
+			m = s
+	_mats[k] = m
+	return m
+
+
+func _turn(b: String, x: float, z := 0.0) -> void:
+	_sk.set_bone_pose_rotation(_b[b], Quaternion(Vector3.BACK, z) * Quaternion(Vector3.RIGHT, x))
+
+
+# For each gait: when each leg swings (left fore, right fore, left hind, right hind), as a share of the stride.
+const WALK := [0.25, 0.75, 0.0, 0.5]
+const TROT := [0.0, 0.5, 0.5, 0.0]
+const GALLOP := [0.45, 0.62, 0.0, 0.14]
+const LEGS := [["shoulder_l", "elbow_l", "knee_l", "ffet_l"], ["shoulder_r", "elbow_r", "knee_r", "ffet_r"], ["hip_l", "stifle_l", "hock_l", "hfet_l"], ["hip_r", "stifle_r", "hock_r", "hfet_r"]]
 
 
 func _process(delta: float) -> void:
@@ -144,28 +121,52 @@ func _process(delta: float) -> void:
 		var v := global_position.distance_to(_last) / delta
 		speed = lerpf(speed, minf(v, 16.0), 1.0 - exp(-10.0 * delta))
 	_last = global_position
-	_fall = move_toward(_fall, 0.0 if alive else 1.0, delta * 2.2)
-	_barrel.rotation.z = smoothstep(0.0, 1.0, _fall) * 1.5
-	_barrel.position.y = -smoothstep(0.0, 1.0, _fall) * 0.0 + sin(_fall * PI * 0.5) * 0.38
-	if not alive:
-		return
-	var run := clampf(speed / 12.0, 0.0, 1.0)
-	gait += delta * (3.2 + speed * 0.95) if speed > 0.3 else 0.0
-	var amp := clampf(speed / 3.0, 0.0, 1.0) * lerpf(0.42, 0.82, run)
+	_fall = move_toward(_fall, 0.0 if alive else 1.0, delta * 1.9)
+	var fall := smoothstep(0.0, 1.0, _fall)
+	_model.rotation.z = fall * 1.45
+	_model.position.y = sin(fall * PI * 0.5) * 0.30
+	var trot := smoothstep(2.6, 4.5, speed)
+	var gal := smoothstep(7.5, 10.0, speed)
+	var amp := smoothstep(0.1, 2.2, speed) * lerpf(lerpf(0.38, 0.42, trot), 0.72, gal)
+	# strides get longer as well as quicker
+	var length := lerpf(lerpf(1.9, 2.9, trot), 5.2, gal)
+	if speed > 0.15: gait = fmod(gait + delta * speed / length * TAU, TAU)
+	var e := 1.0 - exp(-24.0 * delta)
 	for i in 4:
-		# walk: lateral sequence. gallop: front and hind pairs.
-		var walk: float = [0.0, PI, PI * 1.5, PI * 0.5][i]
-		var gal: float = [0.0, 0.7, PI, PI + 0.7][i]
-		var ph := gait + lerpf(walk, gal, smoothstep(0.35, 0.7, run))
-		var swing := sin(ph) * amp
-		var bend := maxf(0.0, cos(ph)) * amp * 1.5
+		var fore := i < 2
+		var ph := gait / TAU - lerpf(lerpf(WALK[i], TROT[i], trot), GALLOP[i], gal)
+		ph = fposmod(ph, 1.0)
+		# the hoof is planted while the leg sweeps back, then folds and reaches forward
+		var stance := lerpf(lerpf(0.62, 0.5, trot), 0.34, gal)
+		var swing: float
+		var fold := 0.0
+		if ph < stance: swing = lerpf(1.0, -1.0, ph / stance)
+		else:
+			var u := (ph - stance) / (1.0 - stance)
+			swing = lerpf(-1.0, 1.0, smoothstep(0.0, 1.0, u))
+			fold = sin(u * PI)
+		var a := -swing * amp
+		var f := fold * lerpf(0.75, 1.35, maxf(gal, trot * 0.6)) * smoothstep(0.1, 1.5, speed)
 		if airborne:
-			swing = -0.9 if i < 2 else 0.8
-			bend = 1.3 if i < 2 else 0.4
-		_legs[i].rotation.x = lerp_angle(_legs[i].rotation.x, -swing, 1.0 - exp(-22.0 * delta))
-		_knees[i].rotation.x = lerp_angle(_knees[i].rotation.x, bend, 1.0 - exp(-22.0 * delta))
-	_barrel.position.y += absf(sin(gait)) * 0.09 * run
-	_barrel.rotation.x = sin(gait) * 0.06 * run + (-0.18 if airborne else 0.0)
-	_neck.rotation.x = 0.28 * run + sin(gait + 0.6) * 0.1 * run + sin(_t * 0.9 + hid) * 0.05 * (1.0 - run)
-	_tail.rotation.x = 0.75 * run
-	_tail.rotation.z = sin(_t * 2.3 + hid) * 0.16
+			a = -0.8 if fore else 0.7
+			f = 1.2 if fore else 0.3
+		if not alive:
+			a = -0.25 if fore else 0.2
+			f = 0.4
+		var r := [a * 0.45 - f * 0.25, a * 0.55 - f * 0.15, f * 1.25, f * 0.7 - absf(a) * 0.12] if fore else [a * 0.62 - f * 0.18, f * 0.62 + maxf(0.0, -a) * 0.18, -f * 0.95 - maxf(0.0, -a) * 0.10, f * 0.75]
+		for j in 4:
+			var q := Quaternion(Vector3.RIGHT, r[j])
+			var b: int = _b[LEGS[i][j]]
+			_sk.set_bone_pose_rotation(b, _sk.get_bone_pose_rotation(b).slerp(q, e))
+	var calm := 1.0 - clampf(speed / 3.0, 0.0, 1.0)
+	var rock := sin(gait + 0.9)
+	_model.rotation.x = rock * 0.055 * gal + (-0.16 if airborne else 0.0)
+	if alive: _model.position.y = bounce()
+	var graze := smoothstep(0.55, 0.8, sin(_t * 0.21 + hid * 1.7)) * calm * (1.0 if rider == 0 else 0.0) if alive else 0.0
+	_turn("neck1", 0.10 * gal + rock * 0.07 * gal + graze * 0.85 + sin(gait * 2.0) * 0.03 * (1.0 - calm) + sin(_t * 0.8 + hid) * 0.03 * calm)
+	_turn("neck2", 0.16 * gal + graze * 0.55 + sin(_t * 0.6 + hid * 2.0) * 0.03 * calm)
+	_turn("head", -0.14 * gal + graze * 0.1 + sin(_t * 1.1 + hid) * 0.04 * calm, sin(_t * 0.37 + hid) * 0.05 * calm)
+	var lift := 0.55 * gal + 0.15 * trot
+	_turn("tail1", lift, sin(_t * 1.9 + hid) * 0.10)
+	_turn("tail2", lift * 0.5 + rock * 0.1 * gal, sin(_t * 1.9 + hid - 0.6) * 0.16)
+	_turn("tail3", -lift * 0.3 + rock * 0.12 * gal, sin(_t * 1.9 + hid - 1.2) * 0.2)

@@ -54,7 +54,7 @@ func think(delta: float) -> void:
 	if foe:
 		var d := foe.global_position - pos
 		var dist := Vector2(d.x, d.z).length()
-		if dist < (12.0 if f.mount else 6.5):
+		if dist < (12.0 if f.mount else 6.5) or f.duel:
 			_fight(foe, d, dist, delta, t)
 			return
 	_travel(pos, delta, t)
@@ -70,8 +70,8 @@ func _decide(pos: Vector3, t: float) -> void:
 		if d < best:
 			best = d
 			target = o
-	if t > _use_at and (best > 5.0):
-		if f.weapon == "fists" or (f.shield == "" and not Items.WEAPONS[f.weapon].two and _want_gear):
+	if t > _use_at and best > 5.0 and f.duel == 0:
+		if f.weapon == "fists" or (f.shield == "" and not Items.two(f.weapon) and _want_gear):
 			var k := _find_item(pos, 22.0)
 			if k:
 				goal = game.items[k].pos
@@ -106,7 +106,7 @@ func _find_item(pos: Vector3, r: float) -> int:
 	for k in game.items:
 		var it: String = game.items[k].item
 		if Items.is_shield(it):
-			if f.shield != "" or Items.WEAPONS[f.weapon].two or f.weapon == "fists": continue
+			if f.shield != "" or Items.two(f.weapon) or f.weapon == "fists": continue
 		elif f.weapon != "fists": continue
 		var d: float = pos.distance_to(game.items[k].pos) * (1.0 + 0.4 * sin(f.id * 3.7 + k))
 		if _want_horse and it == "lance": d *= 0.4
@@ -160,8 +160,9 @@ func _fight(foe: Fighter, d: Vector3, dist: float, delta: float, t: float) -> vo
 	var my_eye := 1.15 + (Horse.SADDLE if f.mount else 0.0)
 	var aim_h := 1.1 + (Horse.SADDLE if foe.mount and int(t) % 3 != 0 else 0.0)
 	var pitch := atan2(d.y + aim_h - my_eye, maxf(dist, 0.6))
-	var a := Items.attack(f.weapon, 0)
-	var reach: float = a[4] + Fighter.RADIUS
+	var a := Items.attack(f.weapon, Items.RIGHT)
+	var reach: float = a[Items.REACH] + Fighter.RADIUS
+	if not game.allowed(f, Items.RIGHT): reach = 1.9 + Fighter.RADIUS
 	if f.mount:
 		_joust(foe, d, dist, pitch, reach, delta, t)
 		return
@@ -180,15 +181,14 @@ func _fight(foe: Fighter, d: Vector3, dist: float, delta: float, t: float) -> vo
 	if t < _block_until and t > _react:
 		f.in_block = true
 		f.in_move = Vector2(_strafe * 0.4, 0.1)
-		if f.shield != "" and randf() < delta * 1.2: f.try_attack(1)
+		if f.shield != "" and randf() < delta * 1.2: f.try_attack(Items.BASH)
 		return
 	var fwd := 1.0 if dist > reach * 0.85 else (-0.7 if dist < reach * 0.5 else 0.1)
 	if f.stamina < 22: fwd = -0.8
 	f.in_move = Vector2(_strafe * 0.55, fwd)
 	f.in_sprint = dist > 4.5
 	if dist < reach + 0.35 and t > _next_attack and f.stamina > 25:
-		var heavy := randf() < 0.24 or (foe.blocking and randf() < 0.5)
-		if f.try_attack(1 if heavy else 0):
+		if _strike(foe, dist):
 			_next_attack = t + randf_range(0.45, 1.5) * (1.45 - skill)
 
 
@@ -206,6 +206,25 @@ func _joust(foe: Fighter, d: Vector3, dist: float, pitch: float, reach: float, d
 	f.in_sprint = true
 	if f.weapon == "lance" and f.hspeed > 6: f.in_block = true
 	elif dist < reach + 1.3 and t > _next_attack:
-		if f.try_attack(0): _next_attack = t + 0.9
+		if f.try_attack(randi() % 2): _next_attack = t + 0.9
 	if dist < 1.7 or (f.hspeed < 2 and dist < 3):
 		_pass_until = t + randf_range(1.0, 1.7)
+
+
+## Picks a blow or a kick that suits the moment and the host's rules.
+func _strike(foe: Fighter, dist: float) -> bool:
+	var kicks: bool = game.allowed(f, Items.FRONT) and dist < 2.3
+	var hands: bool = game.allowed(f, Items.RIGHT)
+	if kicks and (not hands or foe.is_down() or randf() < (0.45 if foe.blocking else (0.32 if f.weapon == "fists" else 0.14))):
+		var m := Items.FRONT
+		var r := randf()
+		if foe.is_down(): m = Items.STOMP
+		elif foe.blocking: m = Items.FRONT if r < 0.7 else Items.SWEEP
+		elif dist < 1.5 and r < 0.4: m = Items.KNEE
+		elif r < 0.55: m = Items.LOW
+		elif r < 0.75: m = Items.ROUND
+		elif r < 0.87: m = Items.SWEEP
+		elif r < 0.93 and dist > 1.7: m = Items.FLY
+		return f.try_attack(m)
+	if not hands: return false
+	return f.try_attack([Items.RIGHT, Items.LEFT, Items.OVER, Items.STAB][randi() % 4], randf() < 0.22 or (foe.blocking and randf() < 0.5))

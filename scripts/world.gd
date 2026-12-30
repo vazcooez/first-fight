@@ -44,7 +44,6 @@ var flag_ring: MeshInstance3D
 var lights: Array = []
 var sun: DirectionalLight3D
 var env: Environment
-var clouds: Array = []
 var grass: MultiMeshInstance3D
 var _shapes := {}
 
@@ -126,9 +125,10 @@ func at(x: float, z: float, dy := 0.0) -> Vector3:
 	return Vector3(x, height(x, z) + dy, z)
 
 
+## 25 places per side.
 func spawn_point(team: int, i: int) -> Vector3:
 	var s := -1.0 if team == 0 else 1.0
-	return at(s * (m.base - 1.0 + 2.2 * (i % 3)), s * (((i / 3) % 5) - 2) * 2.6, 0.3)
+	return at(s * (m.base - 1.0 + 2.2 * [0, 1, 2, -1, -2][i / 5 % 5]), s * [0, 1, -1, 2, -2][i % 5] * 2.4, 0.3)
 
 
 func spawn_yaw(team: int) -> float:
@@ -142,19 +142,19 @@ func item_spots() -> Array:
 	match map:
 		CASTLES:
 			pairs = [["sword", 43, -4], ["sword", 43, 4], ["round", 44, -6.5], ["round", 44, 6.5], ["falchion", 42.5, 9], ["lance", 45, 15.5], ["lance", 45, 18.5], ["kite", 42.5, -9],
-				["greatsword", 17, 21], ["rapier", 24, -20], ["katana", 21, -24.5], ["kite", 20, 23], ["axe", 27, 30], ["spiked", 15, -15], ["lance", 28, 10], ["falchion", 13, 13], ["sword", 25, 0]]
+				["greatsword", 17, 21], ["rapier", 24, -20], ["katana", 21, -24.5], ["kite", 20, 23], ["axe", 27, 30], ["spiked", 15, -15], ["lance", 28, 10], ["falchion", 13, 13], ["sword", 25, 0], ["mace", 42.5, 11.5], ["hammer", 22, 27]]
 			mid = [["greatsword", 0, 4.6], ["axe", 0, -4.6], ["tower", -4.6, 0], ["tower", 4.6, 0], ["katana", 0, 33], ["spiked", 0, -33]]
 		FROST:
 			pairs = [["sword", 36, -4], ["falchion", 36, 4], ["round", 36, -6.5], ["kite", 36, 6.5], ["lance", 38, 14], ["lance", 38, 17], ["rapier", 34, -12],
-				["axe", 23, 16], ["greatsword", 20, -24], ["katana", 27, 27], ["tower", 14, 25], ["spiked", 25, -14], ["sword", 21, 4], ["round", 12, -26]]
+				["axe", 23, 16], ["greatsword", 20, -24], ["katana", 27, 27], ["tower", 14, 25], ["spiked", 25, -14], ["sword", 21, 4], ["round", 12, -26], ["mace", 35, 9], ["hammer", 18, 20]]
 			mid = [["greatsword", 4.6, 0], ["katana", -4.6, 0], ["tower", 0, 4.6], ["axe", 0, -4.6], ["lance", 0, 30], ["lance", 0, -30]]
 		ARENA:
 			pairs = [["sword", 25, -4], ["sword", 25, 4], ["round", 25, -7], ["kite", 25, 7], ["lance", 26, 11], ["falchion", 24, -11], ["katana", 14, 15],
-				["greatsword", 11, -9], ["spiked", 16, 0], ["rapier", 9, 18], ["axe", 18, -18]]
+				["greatsword", 11, -9], ["spiked", 16, 0], ["rapier", 9, 18], ["axe", 18, -18], ["mace", 24, 14], ["hammer", 12, 11]]
 			mid = [["greatsword", 0, 4], ["axe", 0, -4], ["tower", 4, 0], ["tower", -4, 0], ["lance", 0, 21], ["lance", 0, -21]]
 		HAMLET:
 			pairs = [["sword", 34, -3.5], ["sword", 34, 3.5], ["round", 34, -6], ["round", 34, 6], ["lance", 37, 13], ["falchion", 33, 10], ["kite", 33, -10],
-				["rapier", 25, 17], ["katana", 25, -17], ["axe", 13, 3.6], ["spiked", 13, -3.6], ["greatsword", 12.5, 23], ["tower", 12.5, -22]]
+				["rapier", 25, 17], ["katana", 25, -17], ["axe", 13, 3.6], ["spiked", 13, -3.6], ["greatsword", 12.5, 23], ["tower", 12.5, -22], ["mace", 32.5, 12.5], ["hammer", 22, 21]]
 			mid = [["greatsword", 0, 4.6], ["katana", 0, -4.6], ["axe", 0, 20], ["axe", 0, -20]]
 	var o := []
 	for s in [-1.0, 1.0]:
@@ -189,6 +189,8 @@ func _place(file: String, pos: Vector3, yaw_deg := 0.0, scale := 1.0, solid := "
 	region.add_child(n)
 	if m.tex != "" and file.begins_with("nature/") and not "cloud" in file:
 		Items.retexture(n, "res://assets/nature/scenery_%s.png" % m.tex)
+	if not Net.headless and not "cloud" in file: Items.weather(n)
+	if not Net.headless and "tree_single" in file: _pine(n, "a" if "_A" in file else "b")
 	if clear > 0.0:
 		blockers.append([Vector2(pos.x, pos.z), clear])
 	if solid == "":
@@ -210,6 +212,24 @@ func _place(file: String, pos: Vector3, yaw_deg := 0.0, scale := 1.0, solid := "
 		b.add_child(cs)
 		region.add_child(b)
 	return n
+
+
+## Stands a proper conifer where a toy tree was. The toy keeps its place for collisions.
+func _pine(n: Node3D, kind: String) -> void:
+	var top := 0.0
+	for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+		top = maxf(top, (_to(n, mi) * mi.get_aabb()).end.y)
+		mi.visible = false
+	var t: Node3D = load("res://assets/ground/pine_%s.glb" % kind).instantiate()
+	t.scale = Vector3.ONE * top * 1.25
+	n.add_child(t)
+	for mi: MeshInstance3D in t.find_children("*", "MeshInstance3D", true, false):
+		for i in mi.mesh.get_surface_count():
+			var bark: bool = mi.mesh.surface_get_material(i).resource_name == "bark"
+			var c: Color = Color(0.10, 0.07, 0.05) if bark else {FROST: Color(0.36, 0.46, 0.42), HAMLET: Color(0.12, 0.2, 0.1)}.get(map, Color(0.15, 0.215, 0.095))
+			var k := Items.mat(c, 0.0, 0.95).duplicate() as StandardMaterial3D
+			k.vertex_color_use_as_albedo = true
+			mi.set_surface_override_material(i, k)
 
 
 func _to(root: Node3D, n: Node3D) -> Transform3D:
@@ -284,6 +304,10 @@ func _terrain() -> void:
 	for i in 2:
 		tm.set_shader_parameter("ground%d" % (i + 1), m.ground[i].linear_to_srgb())
 		tm.set_shader_parameter("dirt%d" % (i + 1), m.dirt[i].linear_to_srgb())
+	tm.set_shader_parameter("photo", 0.75 if map in [CASTLES, HAMLET] else 0.35)
+	for t in [["ground", "snow" if map == FROST else ("dirt" if map == ARENA else "grass")], ["dirt", "dirt"]]:
+		tm.set_shader_parameter(t[0] + "_tex", load("res://assets/ground/%s.jpg" % t[1]))
+		tm.set_shader_parameter(t[0] + "_nor", load("res://assets/ground/%s_n.jpg" % t[1]))
 	mi.material_override = tm
 	region.add_child(mi)
 	var b := StaticBody3D.new()
@@ -613,6 +637,9 @@ func _sky() -> void:
 	env.ambient_light_energy = m.ambient
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 0.62 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 0.86
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 0.86
+	env.adjustment_contrast = 1.04
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_depth_begin = 60
@@ -625,11 +652,6 @@ func _sky() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	for i in [9, 9, 4, 4][map]:
-		var c := _place("nature/%s.gltf" % ["cloud_big", "cloud_small"][i % 2], Vector3(rng.randf_range(-150, 150), rng.randf_range(55, 80), rng.randf_range(-130, 130)), rng.randf() * 360, rng.randf_range(6, 11), "")
-		for mi in c.find_children("*", "MeshInstance3D", true, false):
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		clouds.append(c)
 
 
 func _grass() -> void:
@@ -692,9 +714,6 @@ func set_flag(team: int, pos: Vector3, shown: bool) -> void:
 	flag_ring.material_override.albedo_color = c
 
 
-func _process(delta: float) -> void:
-	for c in clouds:
-		c.position.x = wrapf(c.position.x + delta * 1.2, -170, 170)
 
 
 ## Server only: walkable map for the bots.

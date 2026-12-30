@@ -41,3 +41,12 @@ textures/vram_compression/import_s3tc_bptc=true
 [navigation]
 3d/default_cell_size=0.3
 3d/default_cell_height=0.2
+
+[importer_defaults]
+
+texture={
+"compress/mode": 2,
+"compress/high_quality": false,
+"mipmaps/generate": true,
+"detect_3d/compress_to": 0
+}

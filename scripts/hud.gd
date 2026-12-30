@@ -36,6 +36,10 @@ var _obj: Label
 var _help: Label
 var _flag_bar: Control
 var _st_flash := 0.0
+var _no_until := 0.0
+var _foe: Label
+var _foe_hp: ProgressBar
+var _ask: Label
 
 
 func _ready() -> void:
@@ -61,13 +65,24 @@ func _ready() -> void:
 	_obj = _lab("", 17, UI.PARCH)
 	_prompt = _anchored(_lab("", 23), Control.PRESET_CENTER, Vector2(0, 120))
 	_banner = _anchored(_lab("", 44, UI.PARCH, true), Control.PRESET_CENTER_TOP, Vector2(0, 150))
+	_ask = _anchored(_lab("", 26, UI.GOLD), Control.PRESET_CENTER_TOP, Vector2(0, 215))
+	_foe = _anchored(_lab("", 21), Control.PRESET_CENTER_TOP, Vector2(0, 0))
+	_foe.offset_top = 112
+	_foe.grow_vertical = Control.GROW_DIRECTION_END
+	_foe_hp = _bar(Color(0.8, 0.2, 0.18), 320, 14)
+	_foe_hp.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_foe_hp.offset_left = -160
+	_foe_hp.offset_right = 160
+	_foe_hp.offset_top = 142
+	_foe_hp.offset_bottom = 156
+	root.add_child(_foe_hp)
 	_dead = _anchored(_lab("", 34, UI.PARCH, true), Control.PRESET_CENTER, Vector2(0, -60))
 	_end = _anchored(_lab("", 58, UI.GOLD, true), Control.PRESET_CENTER_TOP, Vector2(0, 70))
 	_feed.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 18)
 	_feed.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_feed)
-	_help = _lab("WASD move    Shift sprint    Space jump    Ctrl dodge\nLeft mouse attack    F or middle mouse heavy attack / kick    Right mouse block\nE pick up, mount or dismount    G drop    V first / third person    Tab scores    T chat", 18)
+	_help = _lab("WASD move    Shift sprint    Space jump    Ctrl dodge    E pick up, mount    G drop    V view    Tab scores    T chat\nLeft mouse strike, move the mouse to choose left, right, overhead or thrust    Q or middle mouse heavy strike    Right mouse block\nF kick: alone front, W knee up close, A or D roundhouse, S low, sprinting or jumping flying, on a fallen enemy stomp    C leg sweep    B duel", 18)
 	_anchored(_help, Control.PRESET_CENTER_BOTTOM, Vector2(0, -28))
 	_help.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	get_tree().create_timer(16).timeout.connect(func(): create_tween().tween_property(_help, "modulate:a", 0.0, 1.0))
@@ -190,6 +205,10 @@ func _draw_cross() -> void:
 	if f and f.alive:
 		for r in [[3.4, Color(0, 0, 0, 0.55)], [2.0, Color(1, 1, 1, 0.9)]]:
 			_cross.draw_circle(c, r[0], r[1])
+		if game.ctl.swing_dir >= 0 and (f.weapon != "fists" or game.rules & Game.FISTS):
+			var v: Vector2 = [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN][game.ctl.swing_dir]
+			var n := Vector2(-v.y, v.x)
+			_cross.draw_colored_polygon(PackedVector2Array([c + v * 25, c + v * 16 + n * 7, c + v * 16 - n * 7]), Color(1, 0.86, 0.5, 0.95))
 	if _mark > 0.0:
 		var col := Color(1, 0.3, 0.25, _mark) if _mark_kill else Color(1, 1, 1, _mark)
 		for a in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
@@ -202,6 +221,10 @@ func _draw_cross() -> void:
 # --- events ----------------------------------------------------------------
 
 func flash_stamina() -> void: _st_flash = 1.0
+func refuse(move: int) -> void:
+	if _no_until > Fighter.now() or (game.me() and game.me().mount): return
+	_no_until = Fighter.now() + 3.0
+	feed("%s are not allowed here" % ("Kicks" if Items.is_kick(move) else ("Fists" if game.me().weapon == "fists" else "Weapons")), -1)
 func hitmark(kill_: bool) -> void:
 	_mark = 1.0
 	_mark_kill = kill_
@@ -277,9 +300,13 @@ func _fill_board() -> void:
 	cols.add_theme_constant_override("separation", 40)
 	_board_box.add_child(cols)
 	var free: bool = game.mode == Game.FREE
-	for t in 1 if free else 2:
+	var many: int = game.players.size()
+	var size := 20 if many <= 24 else 16
+	var split: bool = free and many > 20
+	for t in 1 if free and not split else 2:
 		var g := GridContainer.new()
 		g.columns = 4
+		g.add_theme_constant_override("v_separation", 4 if many <= 24 else 0)
 		g.add_theme_constant_override("h_separation", 20)
 		cols.add_child(g)
 		for h in ["Free Fight" if free else ["Blue", "Red"][t], "Kills", "Deaths", "Points"]:
@@ -290,11 +317,12 @@ func _fill_board() -> void:
 			g.add_child(l)
 		var rows: Array = game.players.values().filter(func(p): return free or p.team == t)
 		rows.sort_custom(func(a, b): return a.k > b.k if free and a.k != b.k else a.pts > b.pts)
+		if split: rows = rows.slice(0, ceili(rows.size() / 2.0)) if t == 0 else rows.slice(ceili(rows.size() / 2.0))
 		for p in rows:
 			var c: Color = UI.GOLD if p.id == game.my_id() else UI.PARCH
-			g.add_child(UI.label(p.name + ("  (bot)" if p.bot else ""), 20, c))
+			g.add_child(UI.label(p.name + ("  (bot)" if p.bot else ""), size, c))
 			for k in ["k", "d", "pts"]:
-				var l := UI.label(str(p[k]), 20, c)
+				var l := UI.label(str(p[k]), size, c)
 				l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 				g.add_child(l)
 
@@ -394,6 +422,7 @@ func _process(delta: float) -> void:
 	if _dead.visible:
 		_dead.text = "Slain by %s\nBack in %d" % [_dead.get_meta("by", ""), maxi(0, ceili(_dead_at - Fighter.now()))]
 	_objective()
+	_duel(f)
 	_prompt.text = ""
 	if not f: return
 	_hp.value = lerpf(_hp.value, f.hp, 1.0 - exp(-14.0 * delta))
@@ -414,6 +443,26 @@ func _process(delta: float) -> void:
 				_prompt.text = "[E] %s  (%s)" % [Items.label(it), Items.hint(it)]
 			elif u is Horse:
 				_prompt.text = "[E] Ride horse"
+			elif f.duel == 0:
+				var o: Fighter = game.fighters.get(game.ctl.duel_target())
+				if o and o.global_position.distance_to(f.global_position) < 12.0: _prompt.text = "[B] Challenge %s to a duel" % o.pname
+
+
+func _duel(f: Fighter) -> void:
+	var t := Fighter.now()
+	var foe: Fighter = game.fighters.get(f.duel) if f and f.duel else null
+	_foe.visible = foe != null
+	_foe_hp.visible = foe != null
+	_ask.text = ""
+	if foe:
+		_foe_hp.value = foe.hp
+		_foe.text = "Duel with %s" % foe.pname
+		if t < f.duel_from: _ask.text = "Fight in %d" % ceili(f.duel_from - t)
+		elif game.duels.has(f.id) or game.duels.has(f.duel):
+			var d: Dictionary = game.duels[f.id if game.duels.has(f.id) else f.duel]
+			if Vector2(f.global_position.x - d.at.x, f.global_position.z - d.at.z).length() > Game.DUEL_RING: _ask.text = "Return to the ring or lose the duel"
+	elif game.ask_from and t < game.ask_until and game.players.has(game.ask_from):
+		_ask.text = "%s challenges you to a duel\n[B] Accept    [N] Refuse    %d" % [game.players[game.ask_from].name, ceili(game.ask_until - t)]
 
 
 func _objective() -> void:

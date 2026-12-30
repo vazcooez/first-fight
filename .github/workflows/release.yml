@@ -40,6 +40,9 @@ jobs:
       - name: Play a short bot match
         run: bash tools/smoke.sh
 
+      - name: Check host rules, blows and duels
+        run: bash tools/checks.sh
+
       - name: Build the Windows game
         run: |
           sed -i -E "s/^(application\/(file|product)_version=).*/\1\"$VERSION.0\"/" export_presets.cfg

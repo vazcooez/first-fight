@@ -1,6 +1,6 @@
 extends Node
 ## Entry point. Switches between the menu and a match.
-## Command line (after --):  --server  --port N  --bots N  --limit N  --map 0-3  --mode 0-2  --time SECONDS  --connect IP  --name X  --autoplay
+## Command line (after --):  --server  --port N  --bots N  --limit N  --map 0-3  --mode 0-2  --time SECONDS  --rules fists,weapons,kicks  --connect IP  --name X  --autoplay
 
 var menu: Menu
 var game: Game
@@ -16,9 +16,13 @@ func _ready() -> void:
 	if a.has("name"): Cfg.pname = a.name
 	if a.has("team"): Cfg.team = int(a.team)
 	if a.has("look"): Cfg.look = int(a.look)
+	if a.has("quality"): Cfg.quality = int(a.quality)
 	if a.has("fps"): Cfg.first_person = true
-	if OS.has_feature("editor") and (a.has("shots") or a.has("probe")): add_child(load("res://tools/%s.gd" % ("shots" if a.has("shots") else "probe")).new())
-	var opts := {bots = int(a.get("bots", Cfg.bots)), limit = int(a.get("limit", Cfg.score_limit)), map = int(a.get("map", Cfg.map)), mode = int(a.get("mode", Cfg.mode)), time = float(a.get("time", 0)), name = a.get("name", "%s's battle" % Cfg.pname)}
+	if OS.has_feature("editor") and (a.has("shots") or a.has("probe") or a.has("checks")): add_child(load("res://tools/%s.gd" % ("shots" if a.has("shots") else ("checks" if a.has("checks") else "probe"))).new())
+	if OS.has_feature("editor") and a.has("sheet"):   # contact sheets of models and moves
+		add_child(load("res://tools/%s.gd" % a.sheet).new())
+		return
+	var opts := {bots = int(a.get("bots", Cfg.bots)), limit = int(a.get("limit", Cfg.score_limit)), map = int(a.get("map", Cfg.map)), mode = int(a.get("mode", Cfg.mode)), rules = _rules(a.rules) if a.has("rules") else Cfg.rules(), time = float(a.get("time", 0)), name = a.get("name", "%s's battle" % Cfg.pname)}
 	var port := int(a.get("port", Net.PORT))
 	if a.has("server") or a.has("host"):
 		if Net.host(port) != OK:
@@ -42,6 +46,12 @@ func _args() -> Dictionary:
 	for i in l.size():
 		if l[i].begins_with("--"):
 			o[l[i].substr(2)] = l[i + 1] if i + 1 < l.size() and not l[i + 1].begins_with("--") else ""
+	return o
+
+
+static func _rules(s: String) -> int:
+	var o := 0
+	for w in s.split(","): o |= {"fists": Game.FISTS, "weapons": Game.WEAPONS, "kicks": Game.KICKS}.get(w.strip_edges(), 0)
 	return o
 
 

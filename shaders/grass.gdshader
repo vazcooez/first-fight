@@ -18,7 +18,8 @@ void vertex() {
 
 void fragment() {
 	vec3 tip = mix(c1, c2, v);
-	ALBEDO = mix(c0, tip, h);
+	vec3 g = mix(c0, tip, h) * (0.72 + 0.4 * v);
+	ALBEDO = mix(g, vec3(dot(g, vec3(0.34))) * vec3(1.1, 1.02, 0.7), 0.35);
 	NORMAL = normalize((VIEW_MATRIX * vec4(0, 1, 0, 0)).xyz);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;

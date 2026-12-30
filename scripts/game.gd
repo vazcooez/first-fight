@@ -3,7 +3,7 @@ extends Node3D
 ## Match rules. The server (host or dedicated) runs everything prefixed sv_ and decides all
 ## damage, deaths, items, horses and score. s_* RPCs tell clients; c_* RPCs are client requests.
 
-const PROTOCOL := 1
+const PROTOCOL := 2
 const RESPAWN := 5.0
 const MATCH_TIME := 900.0
 const KILL_POINTS := 5
@@ -16,9 +16,22 @@ const MODE_HINTS := ["Two teams fight. Kills score, and so does every second you
 	"Attackers storm the centre banner, then the keep. Defenders hold them off, then the sides swap."]
 const SIEGE_TIME := 240.0
 const SIEGE_BONUS := 150.0
-const BOT_NAMES := ["Aldric", "Brunhild", "Cedric", "Doran", "Edda", "Faramund", "Greta", "Hakon", "Isolde", "Jorund", "Katla", "Leofric", "Maud", "Njal", "Osric", "Petra"]
+const BOT_NAMES := ["Aldric", "Brunhild", "Cedric", "Doran", "Edda", "Faramund", "Greta", "Hakon", "Isolde", "Jorund", "Katla", "Leofric", "Maud", "Njal", "Osric", "Petra",
+	"Ragnar", "Sigrid", "Theodric", "Ulla", "Volkmar", "Wynn", "Yrsa", "Baldwin", "Astrid", "Conrad", "Dagny", "Eadric", "Frida", "Gunther", "Hilda", "Ivar", "Joan", "Knut", "Leif", "Matilda", "Odo", "Ragnhild", "Sweyn", "Tove"]
 # hit results
 enum {HIT, SHIELDED, WEAPON_BLOCK, PARRY, BREAK, HORSE, TRAMPLE}
+# what the host allows, as bits
+const FISTS := 1
+const WEAPONS := 2
+const KICKS := 4
+# duels fought in the middle of a battle
+const DUEL_RANGE := 25.0
+const DUEL_RING := 9.0
+const DUEL_COUNT := 3.0
+const DUEL_TIME := 90.0
+const DUEL_ASK := 12.0
+const DUEL_REST := 20.0
+const DUEL_POINTS := 100
 
 var world: World
 var hud: Hud
@@ -51,6 +64,14 @@ var _spots: Array = []  # [item, pos, iid, respawn_at]
 var _brains := {}
 var _strikes := {}
 var _rotate := true
+var rules := FISTS | WEAPONS | KICKS
+var duels := {}          # lower id -> {a, b, at, ends, out, node}
+var _asks := {}          # challenged id -> [challenger id, expires]
+var _duel_rest := {}     # id -> time it may duel again
+var _bot_duel := 0.0
+var _pestered := {}      # id -> time a bot may challenge this player again
+var ask_from := 0        # who is challenging the player at this machine
+var ask_until := 0.0
 
 
 func _ready() -> void:
@@ -93,7 +114,32 @@ func my_team() -> int:
 
 
 func hostile(a: Fighter, b: Fighter) -> bool:
+	if a.duel or b.duel: return a != b and a.duel == b.id and b.duel == a.id
 	return a != b and (mode == FREE or a.team != b.team)
+
+
+## Whether the host's rules let a fighter use a move.
+func allowed(f: Fighter, move: int) -> bool:
+	if move == Items.BASH: return f.shield != ""
+	if Items.is_kick(move): return rules & KICKS != 0 and not f.mount
+	return rules & (FISTS if f.weapon == "fists" else WEAPONS) != 0
+
+
+func rules_text() -> String:
+	var o := []
+	if rules & WEAPONS: o.append("weapons")
+	if rules & FISTS: o.append("fists")
+	if rules & KICKS: o.append("kicks")
+	return ("Only " if o.size() < 3 else "") + ", ".join(o)
+
+
+func nearest_foe(f: Fighter, r: float) -> Fighter:
+	var best: Fighter = null
+	for o: Fighter in fighters.values():
+		if o.alive and hostile(f, o) and f.global_position.distance_to(o.global_position) < r:
+			r = f.global_position.distance_to(o.global_position)
+			best = o
+	return best
 
 
 ## Colour a player is shown in. In a free fight you are blue and everyone else is red.
@@ -115,6 +161,8 @@ static func now() -> float:
 # ===========================================================================
 
 func _sv_start() -> void:
+	rules = options.get("rules", 7) & 7
+	if rules == 0: rules = FISTS
 	mode = clampi(options.get("mode", 0), 0, 2)
 	limit = options.get("limit", 300)
 	if mode == FREE: limit = {150: 10, 300: 20, 500: 30, 1000: 50}.get(limit, maxi(1, limit))
@@ -131,7 +179,7 @@ func _sv_start() -> void:
 func _sv_map_ready() -> void:
 	world.bake_nav()
 	_spots.clear()
-	for s in world.item_spots():
+	for s in world.item_spots() if rules & WEAPONS else []:
 		_spots.append([s[0], s[1], 0, 0.0])
 
 
@@ -210,7 +258,9 @@ func _sv_add(id: int, nm: String, look: int, want: int, bot: bool) -> void:
 	if team < 0 or team > 1:
 		var a := humans if not bot else [_team_count(0), _team_count(1)]
 		team = 0 if a[0] < a[1] else (1 if a[1] < a[0] else randi() % 2)
-	var info := {id = id, name = nm, team = team, look = clampi(look, 0, 3), bot = bot, k = 0, d = 0, pts = 0}
+	var slot := 0
+	while players.values().any(func(p): return p.slot == slot): slot += 1
+	var info := {slot = slot, id = id, name = nm, team = team, look = clampi(look, 0, 3), bot = bot, k = 0, d = 0, pts = 0}
 	s_add.rpc(info)
 	_sv_spawn(fighters[id])
 	if not bot:
@@ -222,7 +272,7 @@ func _sv_balance_bots() -> void:
 	var want: int = options.get("bots", 0)
 	var bots := players.values().filter(func(p): return p.bot)
 	var humans := players.size() - bots.size()
-	var target := maxi(0, want + 1 - humans) if want > 0 else 0
+	var target := maxi(0, mini(want + 1, Net.MAX_PLAYERS) - humans) if want > 0 else 0
 	while bots.size() > target:
 		bots.sort_custom(func(a, b): return _team_count(a.team) > _team_count(b.team))
 		var b: Dictionary = bots.pop_front()
@@ -250,6 +300,7 @@ func _sv_balance_bots() -> void:
 
 func _sv_remove(id: int) -> void:
 	if fighters.has(id):
+		if fighters[id].duel: _sv_duel_end(id, fighters[id].duel, "The duel is over, %s left the field" % players[id].name)
 		_sv_unseat(fighters[id])
 		_sv_drop_all(fighters[id])
 	s_remove.rpc(id)
@@ -262,15 +313,29 @@ func _sv_left(id: int) -> void:
 		_sv_balance_bots()
 
 
+## The first place in a team's base that nobody stands on.
+func _sv_base_spot(f: Fighter) -> Vector3:
+	var start := randi() % 5
+	for i in 25:
+		var p := world.spawn_point(f.team, i if i >= 5 else (i + start) % 5)
+		if not fighters.values().any(func(o): return o != f and o.alive and o.auth_pos().distance_to(p) < 1.1): return p
+	return world.spawn_point(f.team, randi() % 25)
+
+
 func _sv_spawn(f: Fighter) -> void:
-	var i := fighters.keys().find(f.id)
+	if f.duel: _sv_duel_end(f.id, 0, "")
 	f.sv_respawn_at = 0.0
 	if mode == FREE:
 		var p := _sv_open_spot(f)
 		s_spawn.rpc(f.id, p, atan2(-p.x, -p.z), (f.epoch + 1) % 256)
 	else:
-		s_spawn.rpc(f.id, world.spawn_point(f.team, i), world.spawn_yaw(f.team), (f.epoch + 1) % 256)
-	s_equip.rpc(f.id, "fists", "")
+		s_spawn.rpc(f.id, _sv_base_spot(f), world.spawn_yaw(f.team), (f.epoch + 1) % 256)
+	# where fists are not allowed, nobody starts empty-handed
+	s_equip.rpc(f.id, _bare(), "")
+
+
+func _bare() -> String:
+	return "fists" if rules & (FISTS | KICKS) or not rules & WEAPONS else "sword"
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -281,6 +346,9 @@ func c_hello(proto: int, nm: String, look: int, want: int) -> void:
 	if proto != PROTOCOL:
 		s_refuse.rpc_id(id, "This server runs a different game version.")
 		return
+	if players.values().filter(func(p): return not p.bot).size() >= Net.MAX_PLAYERS:
+		s_refuse.rpc_id(id, "This battle is full (%d players)." % Net.MAX_PLAYERS)
+		return
 	var fs := []
 	for f: Fighter in fighters.values():
 		fs.append([f.id, f.auth_pos(), f.yaw, f.epoch, f.alive, f.hp, f.weapon, f.shield, f.mount.hid if f.mount else 0])
@@ -290,7 +358,8 @@ func c_hello(proto: int, nm: String, look: int, want: int) -> void:
 	var its := []
 	for k in items:
 		its.append([k, items[k].item, items[k].pos])
-	s_welcome.rpc_id(id, players.values(), fs, hs, its, limit, state, world.map, mode)
+	s_welcome.rpc_id(id, players.values(), fs, hs, its, limit, state, world.map, mode, rules)
+	for k in duels: s_duel.rpc_id(id, duels[k].a, duels[k].b, duels[k].at, maxf(0.0, duels[k].from - now()))
 	_sv_add(id, nm, look, want, false)
 	_sv_balance_bots()
 
@@ -342,6 +411,7 @@ func _physics_process(delta: float) -> void:
 		_sv_restart()
 	_sv_items(t)
 	_sv_horses(t)
+	_sv_duels(t)
 	_snap_t += delta
 	if _snap_t >= TICK:
 		_snap_t = fmod(_snap_t, TICK)
@@ -350,7 +420,7 @@ func _physics_process(delta: float) -> void:
 	if _info_t >= 0.25:
 		_info_t = 0.0
 		s_match.rpc(state, time_left, score[0], score[1], flag_owner, flag_prog, attacker, stage, siege_round)
-		Net.info.map = "%s on %s" % [MODES[mode], world.m.name]
+		Net.info.map = "%s on %s%s" % [MODES[mode], world.m.name, "" if rules == 7 else " (%s)" % rules_text().to_lower()]
 		Net.info.name = options.get("name", "Banner Clash")
 		Net.info.players = players.values().filter(func(p): return not p.bot).size()
 
@@ -389,6 +459,8 @@ func _sv_swing(a: Fighter) -> void:
 	var from := a.auth_pos()
 	var eye := 1.15 + (Horse.SADDLE if a.mount else 0.0)
 	var face := Fighter.dir_of(a.yaw)
+	if a.duel and now() < a.duel_from: return
+	var move := a.sv_move
 	for d: Fighter in fighters.values():
 		if not hostile(a, d) or not d.alive or a.sv_hit_set.has(d.id):
 			continue
@@ -396,26 +468,29 @@ func _sv_swing(a: Fighter) -> void:
 		var flat := Vector3(to.x - from.x, 0, to.z - from.z)
 		var dist := flat.length()
 		var gap := dist - Fighter.RADIUS - (0.55 if d.mount else 0.0)
-		var reach: float = atk[4] + (0.5 if a.mount else 0.0) + 0.25
+		var reach: float = atk[Items.REACH] + (0.5 if a.mount else 0.0) + 0.25
 		if gap > reach:
 			continue
-		if dist > 0.7 and atk[5] < 360 and face.angle_to(flat) > deg_to_rad(atk[5] * 0.5) + atan2(Fighter.RADIUS, dist):
+		if dist > 0.7 and atk[Items.ARC] < 360 and face.angle_to(flat) > deg_to_rad(atk[Items.ARC] * 0.5) + atan2(Fighter.RADIUS, dist):
 			continue
 		var y := from.y + eye + tan(clampf(a.pitch, -1.2, 1.2)) * minf(dist, reach)
 		var tol := 1.5 if a.mount else 0.75
 		var top := to.y + 2.1 + (Horse.SADDLE if d.mount else 0.0)
 		if y < to.y - tol or y > top + tol:
 			continue
+		# jumping clears a sweep; a stomp is for those on the ground
+		if move == Items.SWEEP and (d.mount or not d.grounded): continue
 		if not _sv_ray(from + Vector3(0, eye, 0), to + Vector3(0, eye if not d.mount else 1.6, 0)):
 			continue
 		a.sv_hit_set[d.id] = true
-		var dmg: float = atk[3]
+		var dmg: float = atk[Items.DMG]
 		if a.mount:
 			dmg *= 1.0 + 0.5 * clampf(_speed(a) / Fighter.GALLOP, 0, 1)
 		if d.mount and not a.mount and y < to.y + 1.75:
 			_sv_hurt_horse(d.mount, dmg, a)
 			continue
-		_sv_strike(a, d, dmg, atk[7], a.sv_kind)
+		if d.is_down(): dmg *= 2.2 if move == Items.STOMP else 1.25
+		_sv_strike(a, d, dmg, atk[Items.KNOCK], atk[Items.KIND], -1, atk[9] if atk.size() > 9 else 0, Items.WEAPONS[a.weapon].get("crush", 1.0) if move < Items.BASH else 1.0)
 
 
 func _speed(f: Fighter) -> float:
@@ -424,9 +499,9 @@ func _speed(f: Fighter) -> float:
 
 
 ## Resolves one blow: dodge, parry, block, guard break or clean hit.
-func _sv_strike(a: Fighter, d: Fighter, dmg: float, knock: float, kind: int, forced := -1) -> void:
+func _sv_strike(a: Fighter, d: Fighter, dmg: float, knock: float, kind: int, forced := -1, fx := 0, crush := 1.0) -> void:
 	var t := now()
-	if t < d.sv_dodge_until:
+	if t < d.sv_dodge_until or (d.duel and t < d.duel_from):
 		return
 	var dir := d.auth_pos() - a.auth_pos()
 	dir.y = 0
@@ -451,6 +526,8 @@ func _sv_strike(a: Fighter, d: Fighter, dmg: float, knock: float, kind: int, for
 			res = SHIELDED
 		if kind == 1: cost *= 1.4
 		if kind == 2: cost *= 2.6
+		cost *= crush
+		fx = 0
 		d.stamina -= dmg * cost
 		d.sv_regen_at = t + 0.9
 		if d.stamina <= 0.0:
@@ -468,30 +545,33 @@ func _sv_strike(a: Fighter, d: Fighter, dmg: float, knock: float, kind: int, for
 		dmg *= 1.3   # struck from behind
 	if res in [HIT, TRAMPLE, BREAK]:
 		d.sv_atk = []
-	_sv_damage(d, a, dmg, res, dir * knock + Vector3(0, knock * 0.22, 0), stun)
+	if fx == Items.DOWN and res == HIT: stun = 1.7
+	_sv_damage(d, a, dmg, res, dir * knock + Vector3(0, knock * 0.22, 0), stun, fx, a.sv_move)
 
 
-func _sv_damage(d: Fighter, a: Fighter, dmg: float, res: int, knock: Vector3, stun: float) -> void:
+func _sv_damage(d: Fighter, a: Fighter, dmg: float, res: int, knock: Vector3, stun: float, fx := 0, move := 0) -> void:
 	var n := int(round(dmg))
 	d.hp = maxi(0, d.hp - n)
-	s_hit.rpc(d.id, a.id, res, n, d.hp, knock, stun)
+	s_hit.rpc(d.id, a.id, res, n, d.hp, knock, stun, fx)
 	if players.has(a.id):
 		players[a.id].pts += n
 	if d.hp <= 0:
-		_sv_kill(d, a)
+		_sv_kill(d, a, move)
 
 
-func _sv_kill(d: Fighter, a: Fighter) -> void:
+func _sv_kill(d: Fighter, a: Fighter, move := 0) -> void:
+	var dueled: bool = d.duel != 0 and d.duel == a.id
 	d.sv_respawn_at = now() + RESPAWN
 	d.sv_atk = []
 	players[d.id].d += 1
 	if a != d:
 		players[a.id].k += 1
 		players[a.id].pts += 50
-		if mode == WAR: score[a.team] += KILL_POINTS
+		if mode == WAR and a.team != d.team: score[a.team] += KILL_POINTS
 	_sv_drop_all(d)
 	_sv_unseat(d)
-	s_die.rpc(d.id, a.id, a.weapon)
+	s_die.rpc(d.id, a.id, str(move) if move >= Items.BASH else a.weapon)
+	if dueled: _sv_duel_end(d.id, a.id, "%s wins the duel against %s" % [players[a.id].name, players[d.id].name])
 	_sv_stats()
 
 
@@ -539,7 +619,7 @@ func _sv_flag(delta: float) -> void:
 	var n := [0, 0]
 	for f: Fighter in fighters.values():
 		var p := f.auth_pos()
-		if f.alive and Vector2(p.x - fp.x, p.z - fp.z).length() < world.m.flag and absf(p.y - fp.y) < 5.0:
+		if f.alive and not f.duel and Vector2(p.x - fp.x, p.z - fp.z).length() < world.m.flag and absf(p.y - fp.y) < 5.0:
 			n[f.team] += 1
 	if mode == SIEGE:
 		_sv_siege(delta, n[attacker], n[1 - attacker])
@@ -595,6 +675,7 @@ func _sv_siege_over() -> void:
 
 func _sv_end() -> void:
 	state = 1
+	for k in duels.keys(): _sv_duel_end(k, 0, "")
 	_restart_at = now() + 12.0
 	var tie: bool = absf(score[0] - score[1]) < 0.005 if mode == SIEGE else int(score[0]) == int(score[1])
 	var w := -1 if tie else (0 if score[0] > score[1] else 1)
@@ -626,6 +707,167 @@ func _sv_restart() -> void:
 		_sv_spawn(f)
 	_sv_stats()
 	sv_horn()
+
+
+# --- duels -----------------------------------------------------------------
+
+func _can_duel(f: Fighter) -> bool:
+	return f != null and f.alive and f.duel == 0 and now() >= _duel_rest.get(f.id, 0.0)
+
+
+## The duel key. Accepts a waiting challenge, or else challenges fighter `who`.
+@rpc("any_peer", "call_local", "reliable")
+func c_duel(who: int) -> void:
+	sv_duel(_sender(), who)
+
+
+func sv_duel(id: int, who: int) -> void:
+	var f := _acting(id)
+	if not f: return
+	var t := now()
+	if _asks.has(id) and t < _asks[id][1]:
+		var by: Fighter = fighters.get(_asks[id][0])
+		_asks.erase(id)
+		if not _can_duel(by) or not _can_duel(f):
+			_tell(id, "The challenge no longer stands")
+			return
+		_sv_duel_start(by, f)
+		return
+	var o: Fighter = fighters.get(who)
+	if not o or o == f: return
+	if not _can_duel(f):
+		_tell(id, "You need a moment before another duel")
+	elif not _can_duel(o) or (_asks.has(who) and t < _asks[who][1]):
+		_tell(id, "%s cannot duel right now" % o.pname)
+	elif f.auth_pos().distance_to(o.auth_pos()) > DUEL_RANGE + 4.0:
+		_tell(id, "%s is too far away" % o.pname)
+	else:
+		_asks[who] = [id, t + DUEL_ASK]
+		_tell(id, "You challenge %s to a duel" % o.pname)
+		if o.is_bot:
+			# bots take most challenges after a moment's thought
+			get_tree().create_timer(randf_range(0.6, 1.4)).timeout.connect(func():
+				if not _asks.has(who) or _asks[who][0] != id: return
+				if randf() < 0.85: sv_duel(who, id)
+				else: sv_duel_no(who))
+		else:
+			s_ask.rpc_id(who, id)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func c_duel_no() -> void:
+	sv_duel_no(_sender())
+
+
+func sv_duel_no(id: int) -> void:
+	if not _asks.has(id): return
+	_tell(_asks[id][0], "%s turns down your challenge" % players[id].name)
+	_asks.erase(id)
+
+
+## A line of text for one player only.
+func _tell(id: int, text: String) -> void:
+	if players.has(id) and not players[id].bot: s_feed.rpc_id(id, text, -1)
+
+
+func _sv_duel_start(a: Fighter, b: Fighter) -> void:
+	for f: Fighter in [a, b]:
+		_sv_unseat(f)
+		f.hp = Fighter.MAX_HP
+		f.stamina = 100.0
+		f.sv_atk = []
+		_asks.erase(f.id)
+	var at := (a.auth_pos() + b.auth_pos()) * 0.5
+	at.y = world.height(at.x, at.z) if absf(at.y - world.height(at.x, at.z)) < 3.0 else at.y
+	s_duel.rpc(a.id, b.id, at, DUEL_COUNT)
+	s_feed.rpc("%s and %s duel" % [a.pname, b.pname], -1)
+
+
+func _sv_duel_end(id: int, winner: int, text: String) -> void:
+	var k := _duel_of(id)
+	if k == 0: return
+	var d: Dictionary = duels[k]
+	for i in [d.a, d.b]: _duel_rest[i] = now() + DUEL_REST
+	var w: Fighter = fighters.get(winner)
+	if w and w.alive:
+		w.hp = Fighter.MAX_HP
+		w.stamina = 100.0
+		players[winner].pts += DUEL_POINTS
+	s_duel_end.rpc(d.a, d.b, winner, text)
+
+
+func _duel_of(id: int) -> int:
+	for k in duels:
+		if duels[k].a == id or duels[k].b == id: return k
+	return 0
+
+
+func _sv_duels(t: float) -> void:
+	for k in _asks.keys():
+		if t > _asks[k][1]:
+			_tell(_asks[k][0], "Your challenge went unanswered")
+			_asks.erase(k)
+	for k in duels.keys():
+		var d: Dictionary = duels[k]
+		var a: Fighter = fighters.get(d.a)
+		var b: Fighter = fighters.get(d.b)
+		if t > d.ends:
+			_sv_duel_end(d.a, 0, "The duel between %s and %s ends in a draw" % [a.pname, b.pname])
+			continue
+		for f: Fighter in [a, b]:
+			var v := f.auth_pos() - d.at as Vector3
+			if Vector2(v.x, v.z).length() < DUEL_RING:
+				d.out[f.id] = t + 5.0
+			elif t > d.out.get(f.id, t + 5.0):
+				_sv_duel_end(f.id, d.b if f == a else d.a, "%s flees the duel" % f.pname)
+				break
+	# now and then a bot singles somebody out
+	if t > _bot_duel and state == 0:
+		_bot_duel = t + randf_range(20.0, 40.0)
+		for f: Fighter in fighters.values():
+			if not f.is_bot or not _can_duel(f) or f.mount or f.hp < 60: continue
+			var o := nearest_foe(f, 14.0)
+			if o and _can_duel(o) and not o.mount and t > _pestered.get(o.id, 0.0):
+				_pestered[o.id] = t + 90.0
+				sv_duel(f.id, o.id)
+				break
+
+
+@rpc("authority", "call_local", "reliable")
+func s_ask(by: int) -> void:
+	ask_from = by
+	ask_until = now() + DUEL_ASK
+	Sfx.ui("horn_start", -10)
+
+
+@rpc("authority", "call_local", "reliable")
+func s_duel(a: int, b: int, at: Vector3, wait: float) -> void:
+	if not fighters.has(a) or not fighters.has(b): return
+	var t := now()
+	duels[a] = {a = a, b = b, at = at, from = t + wait, ends = t + wait + DUEL_TIME, out = {}, node = fx.ring(at, DUEL_RING, Color(1.0, 0.72, 0.25))}
+	for p in [[a, b], [b, a]]:
+		var f: Fighter = fighters[p[0]]
+		f.duel = p[1]
+		f.duel_from = t + wait
+		f.hp = Fighter.MAX_HP
+	if my_id() in [a, b]:
+		ask_from = 0
+		hud.banner("Duel with %s" % players[b if my_id() == a else a].name)
+		Sfx.ui("horn_start")
+
+
+@rpc("authority", "call_local", "reliable")
+func s_duel_end(a: int, b: int, winner: int, text: String) -> void:
+	if duels.has(a):
+		if duels[a].node: duels[a].node.queue_free()
+		duels.erase(a)
+	for i in [a, b]:
+		if fighters.has(i): fighters[i].duel = 0
+	if text != "":
+		hud.feed(text, -1)
+		if my_id() in [a, b]:
+			hud.banner("You win the duel" if winner == my_id() else ("The duel is a draw" if winner == 0 else "You lose the duel"))
+			if winner == my_id(): Sfx.ui("capture")
 
 
 # --- items -----------------------------------------------------------------
@@ -689,13 +931,13 @@ func sv_use(id: int) -> void:
 		if Items.is_shield(it):
 			_sv_drop(f, s)
 			s = it
-			if Items.WEAPONS[w].two:
+			if Items.two(w):
 				_sv_drop(f, w)
 				w = "fists"
 		else:
 			_sv_drop(f, w)
 			w = it
-			if Items.WEAPONS[w].two:
+			if Items.two(w):
 				_sv_drop(f, s)
 				s = ""
 		f.sv_atk = []
@@ -708,7 +950,7 @@ func sv_use(id: int) -> void:
 ## What E would act on: an item id, a Horse, or null. Whichever is closer wins.
 func usable(f: Fighter, pos: Vector3) -> Variant:
 	var iid := nearest_item(pos, 2.4, f)
-	var h := nearest_horse(pos, 3.0)
+	var h := nearest_horse(pos, 3.0) if not f.duel else null
 	if iid and h and h.global_position.distance_to(pos) - 0.9 < pos.distance_to(items[iid].pos):
 		iid = 0
 	if iid: return iid
@@ -779,30 +1021,30 @@ func _sv_horses(t: float) -> void:
 # ===========================================================================
 
 @rpc("any_peer", "call_local", "reliable")
-func c_attack(kind: int, idx: int) -> void:
-	sv_attack(_sender(), kind, idx)
+func c_attack(move: int, heavy: bool) -> void:
+	sv_attack(_sender(), move, heavy)
 
 
-func sv_attack(id: int, kind: int, idx: int) -> void:
+func sv_attack(id: int, move: int, heavy: bool) -> void:
 	var f := _acting(id)
-	if not f or kind < 0 or kind > 2: return
-	if kind == 2 and f.shield == "": return
+	if not f or move < 0 or move > Items.STOMP or not allowed(f, move): return
 	var t := now()
 	var remote: bool = id != my_id() and not players[id].bot
 	# small allowance for jitter on remote clients
 	if remote and (t < f.busy_until - 0.12 or t < f.stun_until - 0.12):
 		return
-	var a := Items.attack(f.weapon, kind)
-	if f.stamina < a[6] * 0.4: return
-	f.stamina = maxf(0.0, f.stamina - a[6])
+	var a := Items.attack(f.weapon, move, heavy)
+	if f.stamina < a[Items.COST] * 0.4: return
+	f.stamina = maxf(0.0, f.stamina - a[Items.COST])
 	f.sv_regen_at = t + 0.55
 	f.sv_atk = a
-	f.sv_kind = kind
-	f.sv_hit_from = t + a[1] * 0.85
-	f.sv_hit_to = t + a[1] + 0.14
+	f.sv_move = move
+	f.sv_hit_from = t + a[Items.WIND] * 0.85
+	f.sv_hit_to = t + a[Items.WIND] + (0.14 if move != Items.FLY else 0.3)
 	f.sv_hit_set = {}
-	f.busy_until = t + a[2]
-	s_attack.rpc(id, kind, idx)
+	f.busy_until = t + a[Items.TOTAL]
+	if move == Items.FLY: f.sv_budget += 2.0
+	s_attack.rpc(id, move, heavy)
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -895,38 +1137,58 @@ func c_state(ep: int, pos: Vector3, yaw: float, pitch: float, byaw: float, vel: 
 	f.apply_flags(fl)
 
 
+const FAR := 32.0        # beyond this a client hears of a fighter half as often
+const POS := 160.0       # position steps per metre
+var _tick := 0
+var _slots := {}         # slot -> Fighter, on clients
+
+
+## Each client gets its own packet: 19 bytes per fighter, distant ones only every other tick.
 func _sv_snapshot() -> void:
-	var b := StreamPeerBuffer.new()
+	_tick += 1
+	var ids := multiplayer.get_peers()
+	if ids.is_empty(): return
+	var rows := []
 	for f: Fighter in fighters.values():
+		var b := StreamPeerBuffer.new()
 		var p := f.auth_pos()
 		var v := f.velocity if f.controlled else f.sv_net_vel
-		b.put_32(f.id)
+		b.put_u8(players[f.id].slot)
 		b.put_u8(f.epoch)
-		b.put_float(p.x); b.put_float(p.y); b.put_float(p.z)
-		for x in [f.yaw, f.pitch, f.byaw, v.x, v.y, v.z]:
-			b.put_half(x)
+		for x in [p.x, p.y, p.z]: b.put_16(clampi(roundi(x * POS), -32767, 32767))
+		for x in [f.yaw, f.byaw]: b.put_16(roundi(wrapf(x, -PI, PI) / PI * 32767.0))
+		b.put_8(clampi(roundi(f.pitch * 80.0), -127, 127))
+		for x in [v.x, v.y, v.z]: b.put_8(clampi(roundi(x * 6.0), -127, 127))
 		b.put_u8(f.flags())
 		b.put_u8(f.hp)
 		b.put_u8(int(f.stamina))
-	s_snap.rpc(b.data_array)
+		rows.append([players[f.id].slot, p, b.data_array, f.id])
+	for id in ids:
+		if not fighters.has(id): continue
+		var at: Vector3 = fighters[id].auth_pos()
+		var out := PackedByteArray()
+		for r in rows:
+			if r[3] == id or (_tick + r[0]) % 2 == 0 or at.distance_squared_to(r[1]) < FAR * FAR:
+				out.append_array(r[2])
+		s_snap.rpc_id(id, out)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 1)
 func s_snap(data: PackedByteArray) -> void:
 	var b := StreamPeerBuffer.new()
 	b.data_array = data
-	while b.get_available_bytes() >= 32:
-		var f: Fighter = fighters.get(b.get_32())
+	while b.get_available_bytes() >= 19:
+		var f: Fighter = _slots.get(b.get_u8())
 		var ep := b.get_u8()
-		var p := Vector3(b.get_float(), b.get_float(), b.get_float())
-		var y := b.get_half()
-		var pi := b.get_half()
-		var by := b.get_half()
-		var v := Vector3(b.get_half(), b.get_half(), b.get_half())
+		var p := Vector3(b.get_16(), b.get_16(), b.get_16()) / POS
+		var y := b.get_16() / 32767.0 * PI
+		var by := b.get_16() / 32767.0 * PI
+		var pi := b.get_8() / 80.0
+		var v := Vector3(b.get_8(), b.get_8(), b.get_8()) / 6.0
 		var fl := b.get_u8()
 		var h := b.get_u8()
 		var st := b.get_u8()
-		if not f or ep != f.epoch: continue
+		if not is_instance_valid(f) or ep != f.epoch: continue
 		f.stamina = st
 		if f.alive: f.hp = h
 		if not f.controlled:
@@ -944,7 +1206,8 @@ func s_refuse(why: String) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func s_welcome(ps: Array, fs: Array, hs: Array, its: Array, lim: int, st: int, which: int, md: int) -> void:
+func s_welcome(ps: Array, fs: Array, hs: Array, its: Array, lim: int, st: int, which: int, md: int, ru: int) -> void:
+	rules = ru
 	mode = md
 	_load_map(which)
 	limit = lim
@@ -971,6 +1234,7 @@ func s_add(info: Dictionary) -> void:
 	f.controlled = info.id == my_id() or (info.bot and multiplayer.is_server())
 	f.is_local = info.id == my_id()
 	fighters[info.id] = f
+	_slots[info.slot] = f
 	f.setup(self, info)
 	add_child(f)
 	if info.bot and multiplayer.is_server():
@@ -983,6 +1247,7 @@ func s_add(info: Dictionary) -> void:
 func s_remove(id: int) -> void:
 	if fighters.has(id):
 		var f: Fighter = fighters[id]
+		if players.has(id): _slots.erase(players[id].slot)
 		f.set_mount(null)
 		if f.is_local: ctl.attach(null)
 		f.queue_free()
@@ -1027,10 +1292,10 @@ func on_equip(f: Fighter) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
-func s_attack(id: int, kind: int, idx: int) -> void:
+func s_attack(id: int, move: int, heavy: bool) -> void:
 	var f: Fighter = fighters.get(id)
 	if f and not f.controlled and f.alive:
-		f.play_attack(kind, idx)
+		f.play_attack(move, heavy)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -1041,19 +1306,19 @@ func s_dodge(id: int, k: int) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
-func s_hit(id: int, by: int, res: int, dmg: int, hp: int, knock: Vector3, stun: float) -> void:
+func s_hit(id: int, by: int, res: int, dmg: int, hp: int, knock: Vector3, stun: float, fx_ := 0) -> void:
 	var f: Fighter = fighters.get(id)
 	var a: Fighter = fighters.get(by)
 	if not f: return
 	f.hp = hp
 	f.push(knock, stun)
-	f.show_hit(stun)
+	f.show_hit(stun, fx_)
 	var up := 1.2 + (Horse.SADDLE if f.mount and res != HORSE else 0.0)
 	var p := f.global_position + Vector3(0, up, 0)
 	if a: p += (a.global_position - f.global_position).normalized() * 0.4
 	match res:
 		HIT, TRAMPLE, HORSE:
-			Sfx.any("punch" if res != HIT or not a or a.weapon == "fists" else "slash", p, 2)
+			Sfx.any("punch" if res != HIT or not a or a.weapon == "fists" or a.rooted_until > now() - 0.4 or a.weapon in ["mace", "hammer"] else "slash", p, 2)
 			fx.burst(p, Color(1.0, 0.85, 0.5) if res != HORSE else Color(0.8, 0.6, 0.4), 10)
 		SHIELDED:
 			Sfx.any("shield", p, 2)

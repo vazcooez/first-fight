@@ -1,6 +1,6 @@
 class_name PlayerCtl
 extends Node3D
-## The human at this machine: input, camera (third or first person) and first-person arms.
+## The human at this machine: input, camera (third or first person).
 
 var game: Node
 var f: Fighter
@@ -12,15 +12,14 @@ var shake := 0.0
 var brain: BotBrain           # drives the player when testing with --autoplay
 var killer := 0
 
-var _dist := 3.8
-var _vm: Node3D
-var _vm_nodes := {}
-var _vm_r: BoneAttachment3D
-var _vm_l: BoneAttachment3D
+var swing_dir := -1           # direction the mouse is choosing: Items.RIGHT..STAB, or -1
+
+var _dist := 2.9
 var _bob := 0.0
-var _tilt := 0.0
-var _sway := Vector2.ZERO
+var _mouse := Vector2.ZERO
+var _side := 0
 var _eye := Vector3.ZERO
+var _eyed := false
 
 
 func _ready() -> void:
@@ -35,14 +34,10 @@ func _ready() -> void:
 
 func attach(nf: Fighter) -> void:
 	f = nf
-	if _vm:
-		_vm.queue_free()
-		_vm = null
 	if not f: return
 	if "--autoplay" in OS.get_cmdline_user_args():
 		brain = BotBrain.new(game, f)
 		if not multiplayer.is_server(): game.world.bake_nav()
-	_build_viewmodel()
 	_apply_view()
 
 
@@ -79,57 +74,25 @@ func on_mount() -> void:
 	_apply_view()
 
 
-# --- first-person arms -------------------------------------------------------
-
-func _build_viewmodel() -> void:
-	_vm = Fighter.make_body(f.look, f.skin)
-	for c in _vm.find_children("*", "MeshInstance3D", true, false):
-		if not "Arm" in c.name:
-			c.visible = false
-	var sk: Skeleton3D = _vm.find_children("*", "Skeleton3D", true, false)[0]
-	_vm_r = Fighter.attach_hand(sk, "handslot.r")
-	_vm_l = Fighter.attach_hand(sk, "handslot.l")
-	cam.add_child(_vm)
-	_vm.rotation.y = PI
-	_vm_nodes = Fighter.build_tree(_vm.get_node("AnimationPlayer"))
-	on_equip()
-
-
 func on_equip() -> void:
-	if not _vm: return
-	for h in [_vm_r, _vm_l]:
-		for c in h.get_children():
-			h.remove_child(c)
-			c.queue_free()
-	_vm_r.add_child(Items.model(f.weapon, f.skin))
-	if f.shield != "":
-		_vm_l.add_child(Fighter.shield_model(f.shield, f.skin))
-	_vm_nodes.idle.animation = f.nodes.idle.animation
-	for c: MeshInstance3D in _vm.find_children("*", "MeshInstance3D", true, false):
-		c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		for i in c.mesh.get_surface_count():
-			var src := c.get_active_material(i)
-			if src is StandardMaterial3D and not src.use_z_clip_scale:
-				var m: StandardMaterial3D = src.duplicate()
-				# keep arms and weapon from poking through walls
-				m.use_z_clip_scale = true
-				m.z_clip_scale = 0.12
-				m.use_fov_override = true
-				m.fov_override = 72
-				c.material_override = null
-				c.set_surface_override_material(i, m)
-	_apply_view()
+	pass
 
 
-func on_attack(slot: String, clip: String, s: float) -> void:
-	if _vm:
-		Fighter.shot(_vm_nodes, "atk" if not clip.ends_with("Kick") else slot, clip, s)
+func on_attack(_slot: String, _clip: String, _s: float) -> void:
+	pass
 
 
 func _apply_view() -> void:
-	var fp := first_person and f != null and f.alive
-	if _vm: _vm.visible = fp
-	if f: f.set_first_person(fp)
+	_eyed = false
+	if f: f.set_first_person(first_person and f.alive)
+
+
+## Direction of the next blow: where the mouse is moving, or the other side from last time.
+func _pick() -> int:
+	if swing_dir >= 0: return swing_dir
+	if f.weapon == "fists" or f.weapon == "rapier": return Items.STAB
+	_side = 1 - _side
+	return _side
 
 
 # --- input -------------------------------------------------------------------
@@ -140,7 +103,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		var s: float = 0.0022 * Cfg.sens
 		look_yaw = wrapf(look_yaw - e.relative.x * s, -PI, PI)
 		look_pitch = clampf(look_pitch - e.relative.y * s * (-1.0 if Cfg.invert_y else 1.0), -1.25, 1.1)
-		_sway = (_sway + e.relative * 0.0004).limit_length(0.05)
+		_mouse = (_mouse + e.relative * s * 14.0).limit_length(1.6)
 	elif e is InputEventMouseButton and e.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not brain:
 		capture(true)
 		get_viewport().set_input_as_handled()
@@ -152,8 +115,15 @@ func _unhandled_input(e: InputEvent) -> void:
 		Cfg.save()
 		_apply_view()
 	if not f.alive: return
-	if e.is_action_pressed("attack"): f.try_attack(0)
-	elif e.is_action_pressed("heavy"): f.try_attack(1)
+	if e.is_action_pressed("attack"): f.try_attack(_pick())
+	elif e.is_action_pressed("heavy"): f.try_attack(_pick(), true)
+	elif e.is_action_pressed("kick"): f.try_kick(_move())
+	elif e.is_action_pressed("sweep"): f.try_kick(_move(), true)
+	elif e.is_action_pressed("duel"): game.c_duel.rpc_id(1, duel_target())
+	elif e.is_action_pressed("refuse") and game.ask_until > Fighter.now():
+		game.ask_from = 0
+		game.ask_until = 0.0
+		game.c_duel_no.rpc_id(1)
 	elif e.is_action_pressed("dodge"): f.try_dodge(_move())
 	elif e.is_action_pressed("jump"): f.in_jump = true
 	elif e.is_action_pressed("use"): game.c_use.rpc_id(1)
@@ -162,6 +132,21 @@ func _unhandled_input(e: InputEvent) -> void:
 
 func _move() -> Vector2:
 	return Vector2(Input.get_axis("left", "right"), Input.get_axis("back", "fwd"))
+
+
+## Whoever the player is looking at, close enough to be challenged.
+func duel_target() -> int:
+	var best := 0
+	var top := 0.93
+	for o: Fighter in game.fighters.values():
+		if o == f or not o.alive or o.duel: continue
+		var d := o.global_position + Vector3.UP * 1.2 - cam.global_position
+		if o.global_position.distance_to(f.global_position) > Game.DUEL_RANGE: continue
+		var a := d.normalized().dot(-cam.global_basis.z)
+		if a > top:
+			top = a
+			best = o.id
+	return best
 
 
 func _physics_process(delta: float) -> void:
@@ -184,9 +169,13 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	if not f or Net.headless: return
 	shake = maxf(0.0, shake - delta * 1.6)
+	_mouse *= exp(-7.0 * delta)
+	if _mouse.length() < 0.22: swing_dir = -1
+	elif absf(_mouse.x) > absf(_mouse.y): swing_dir = Items.RIGHT if _mouse.x > 0 else Items.LEFT
+	else: swing_dir = Items.OVER if _mouse.y < 0 else Items.STAB
 	var base := f.global_position
 	var aim := Basis(Vector3.UP, look_yaw + PI) * Basis(Vector3.RIGHT, look_pitch)
-	var up := Horse.SADDLE - 0.35 if f.mount else 0.0
+	var up := Horse.SADDLE - 0.75 if f.mount else 0.0
 	var sp := f.ground_vel.length()
 	_bob += delta * (sp * 1.6 + 1.5)
 	if not f.alive:
@@ -197,13 +186,15 @@ func _process(delta: float) -> void:
 		look_pitch = lerpf(look_pitch, -0.35, 1.0 - exp(-3.0 * delta))
 		_place(base + Vector3.UP * 1.0, aim, 5.0, delta)
 	elif first_person:
-		var bob := sin(_bob * 1.4) * 0.03 * clampf(sp / 6.0, 0, 1)
-		if f.mount: bob = absf(sin(f.mount.gait)) * 0.12 * clampf(sp / 12.0, 0, 1)
-		cam.global_transform = Transform3D(aim, base + Vector3(0, 1.62 + up + bob, 0) + Fighter.dir_of(f.byaw) * (0.12 if not f.mount else 0.0))
-		_viewmodel(delta, sp)
+		# ride on the head, at eye level, with the jolts of the animation softened
+		var h: Vector3 = f.head_pos() - base
+		if not _eyed or h.distance_to(_eye) > 1.2: _eye = h
+		_eyed = true
+		_eye = _eye.lerp(h, 1.0 - exp(-22.0 * delta))
+		cam.global_transform = Transform3D(aim, base + _eye + Vector3.UP * 0.03 - Vector3(aim.z.x, 0, aim.z.z).normalized() * 0.07)
 	else:
-		var side := aim.x * (0.95 if not f.mount else 1.1)
-		_place(base + Vector3.UP * (2.1 + up) + side, aim, 5.8 if f.mount else 4.1, delta)
+		var side := aim.x * (0.55 if not f.mount else 0.75)
+		_place(base + Vector3.UP * (1.72 + up) + side, aim, 4.3 if f.mount else 2.75, delta)
 	if shake > 0.0:
 		var s := shake * shake * 0.12
 		cam.rotate_object_local(Vector3.RIGHT, randf_range(-s, s))
@@ -227,18 +218,3 @@ func _place(pivot: Vector3, aim: Basis, dist: float, delta: float) -> void:
 	var d := dist * space.cast_motion(q)[0]
 	_dist = d if d < _dist else lerpf(_dist, d, 1.0 - exp(-6.0 * delta))
 	cam.global_transform = Transform3D(aim, pivot + aim.z * _dist)
-
-
-func _viewmodel(delta: float, sp: float) -> void:
-	_sway = _sway.lerp(Vector2.ZERO, 1.0 - exp(-8.0 * delta))
-	var run := clampf(sp / 6.0, 0, 1)
-	# one-handed gear is carried low by the body clips, so tip it up into view
-	var raised: bool = f.weapon != "lance" and not Items.WEAPONS[f.weapon].two and (f.weapon != "fists" or f.shield != "")
-	var tilt := 0.0
-	if raised: tilt = 0.25 if Fighter.now() < f.busy_until else 0.5
-	_tilt = lerpf(_tilt, tilt, 1.0 - exp(-12.0 * delta))
-	var off := Vector3(sin(_bob * 0.7) * 0.02 * run - _sway.x, -1.42 + sin(_bob * 1.4) * 0.015 * run + _sway.y, -0.16)
-	_vm.transform = Transform3D(Basis(Vector3.RIGHT, _tilt), Vector3(0.05, -0.17, -0.22) * minf(_tilt * 2.0, 1.0)) * Transform3D(Basis(Vector3.UP, PI), off)
-	var t: AnimationTree = _vm_nodes.tree
-	_vm_nodes.guard_anim.animation = f.nodes.guard_anim.animation
-	t["parameters/guard/blend_amount"] = lerpf(t["parameters/guard/blend_amount"], 1.0 if f.blocking else 0.0, 1.0 - exp(-14.0 * delta))

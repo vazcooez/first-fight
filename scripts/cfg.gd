@@ -6,7 +6,7 @@ var pname := ""
 var look := 0
 var team := -1
 var sens := 1.0
-var fov := 80.0
+var fov := 72.0
 var volume := 0.8
 var music := 0.5
 var fullscreen := false
@@ -18,11 +18,14 @@ var mode := 0
 var bots := 9
 var score_limit := 300
 var first_person := false
-const KEYS := ["pname", "look", "team", "sens", "fov", "volume", "music", "fullscreen", "quality", "invert_y", "last_ip", "map", "mode", "bots", "score_limit", "first_person"]
+var allow_fists := true
+var allow_weapons := true
+var allow_kicks := true
+const KEYS := ["pname", "look", "team", "sens", "fov", "volume", "music", "fullscreen", "quality", "invert_y", "last_ip", "map", "mode", "bots", "score_limit", "first_person", "allow_fists", "allow_weapons", "allow_kicks"]
 
 const BINDS := {
 	"fwd": KEY_W, "back": KEY_S, "left": KEY_A, "right": KEY_D, "jump": KEY_SPACE, "sprint": KEY_SHIFT, "dodge": KEY_CTRL,
-	"use": KEY_E, "drop": KEY_G, "view": KEY_V, "heavy": KEY_F, "scores": KEY_TAB, "chat": KEY_T, "menu": KEY_ESCAPE,
+	"use": KEY_E, "drop": KEY_G, "view": KEY_V, "heavy": KEY_Q, "kick": KEY_F, "sweep": KEY_C, "duel": KEY_B, "refuse": KEY_N, "scores": KEY_TAB, "chat": KEY_T, "menu": KEY_ESCAPE,
 }
 
 
@@ -47,6 +50,11 @@ func _ready() -> void:
 	if pname == "":
 		pname = "Warrior%d" % (randi() % 900 + 100)
 	apply()
+
+
+## Host rules as the bits Game uses.
+func rules() -> int:
+	return (Game.FISTS if allow_fists else 0) | (Game.WEAPONS if allow_weapons else 0) | (Game.KICKS if allow_kicks else 0)
 
 
 func save() -> void:
