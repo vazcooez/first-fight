@@ -162,6 +162,17 @@ func _physics_process(delta: float) -> void:
 	f.in_move = _move() if ok else Vector2.ZERO
 	f.in_sprint = ok and Input.is_action_pressed("sprint")
 	f.in_block = ok and Input.is_action_pressed("block")
+	f.in_draw = ok and f.weapon == "bow" and Input.is_action_pressed("attack")
+	if f.weapon == "bow": f.aim_dir = _aim()
+
+
+## From the bow to whatever is under the crosshair.
+func _aim() -> Vector3:
+	var fwd := -cam.global_basis.z
+	var q := PhysicsRayQueryParameters3D.create(cam.global_position + fwd * (_dist + 0.6 if not first_person else 0.6), cam.global_position + fwd * 120.0, 1 | 2, [f.get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var to: Vector3 = hit.position if hit else q.to
+	return (to - f.arrow_from(f.global_position)).normalized()
 
 
 # --- camera ------------------------------------------------------------------
@@ -200,6 +211,7 @@ func _process(delta: float) -> void:
 		cam.rotate_object_local(Vector3.RIGHT, randf_range(-s, s))
 		cam.rotate_object_local(Vector3.FORWARD, randf_range(-s, s))
 	var want: float = Cfg.fov + (8.0 if f.sprinting and sp > 5 else 0.0)
+	if f.drawing: want -= 14.0 * f.draw_power()
 	cam.fov = lerpf(cam.fov, want, 1.0 - exp(-7.0 * delta))
 
 

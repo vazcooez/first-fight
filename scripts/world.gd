@@ -142,19 +142,23 @@ func item_spots() -> Array:
 	match map:
 		CASTLES:
 			pairs = [["sword", 43, -4], ["sword", 43, 4], ["round", 44, -6.5], ["round", 44, 6.5], ["falchion", 42.5, 9], ["lance", 45, 15.5], ["lance", 45, 18.5], ["kite", 42.5, -9],
-				["greatsword", 17, 21], ["rapier", 24, -20], ["katana", 21, -24.5], ["kite", 20, 23], ["axe", 27, 30], ["spiked", 15, -15], ["lance", 28, 10], ["falchion", 13, 13], ["sword", 25, 0], ["mace", 42.5, 11.5], ["hammer", 22, 27]]
+				["greatsword", 17, 21], ["rapier", 24, -20], ["katana", 21, -24.5], ["kite", 20, 23], ["axe", 27, 30], ["spiked", 15, -15], ["lance", 28, 10], ["falchion", 13, 13], ["sword", 25, 0], ["mace", 42.5, 11.5], ["hammer", 22, 27],
+				["bow", 42.5, -11.5], ["bow", 26.4, 14.4], ["arrows", 40.3, -13.2], ["arrows", 18.3, 12.8], ["potion", 40.1, 7], ["potion", 20, -8], ["potion", 12, 25]]
 			mid = [["greatsword", 0, 4.6], ["axe", 0, -4.6], ["tower", -4.6, 0], ["tower", 4.6, 0], ["katana", 0, 33], ["spiked", 0, -33]]
 		FROST:
 			pairs = [["sword", 36, -4], ["falchion", 36, 4], ["round", 36, -6.5], ["kite", 36, 6.5], ["lance", 38, 14], ["lance", 38, 17], ["rapier", 34, -12],
-				["axe", 23, 16], ["greatsword", 20, -24], ["katana", 27, 27], ["tower", 14, 25], ["spiked", 25, -14], ["sword", 21, 4], ["round", 12, -26], ["mace", 35, 9], ["hammer", 18, 20]]
+				["axe", 23, 16], ["greatsword", 20, -24], ["katana", 27, 27], ["tower", 14, 25], ["spiked", 25, -14], ["sword", 21, 4], ["round", 12, -26], ["mace", 35, 9], ["hammer", 18, 20],
+				["bow", 35, -9], ["bow", 22, 11], ["arrows", 33, -10], ["arrows", 17, -15], ["potion", 31, 3], ["potion", 23, -8], ["potion", 9.7, 26.9]]
 			mid = [["greatsword", 4.6, 0], ["katana", -4.6, 0], ["tower", 0, 4.6], ["axe", 0, -4.6], ["lance", 0, 30], ["lance", 0, -30]]
 		ARENA:
 			pairs = [["sword", 25, -4], ["sword", 25, 4], ["round", 25, -7], ["kite", 25, 7], ["lance", 26, 11], ["falchion", 24, -11], ["katana", 14, 15],
-				["greatsword", 11, -9], ["spiked", 16, 0], ["rapier", 9, 18], ["axe", 18, -18], ["mace", 24, 14], ["hammer", 12, 11]]
+				["greatsword", 11, -9], ["spiked", 16, 0], ["rapier", 9, 18], ["axe", 18, -18], ["mace", 24, 14], ["hammer", 12, 11],
+				["bow", 23, -14], ["bow", 6, 20], ["arrows", 22, -8], ["arrows", 9, -16], ["potion", 20, 4], ["potion", 8, 8]]
 			mid = [["greatsword", 0, 4], ["axe", 0, -4], ["tower", 4, 0], ["tower", -4, 0], ["lance", 0, 21], ["lance", 0, -21]]
 		HAMLET:
 			pairs = [["sword", 34, -3.5], ["sword", 34, 3.5], ["round", 34, -6], ["round", 34, 6], ["lance", 37, 13], ["falchion", 33, 10], ["kite", 33, -10],
-				["rapier", 25, 17], ["katana", 25, -17], ["axe", 13, 3.6], ["spiked", 13, -3.6], ["greatsword", 12.5, 23], ["tower", 12.5, -22], ["mace", 32.5, 12.5], ["hammer", 22, 21]]
+				["rapier", 25, 17], ["katana", 25, -17], ["axe", 13, 3.6], ["spiked", 13, -3.6], ["greatsword", 12.5, 23], ["tower", 12.5, -22], ["mace", 32.5, 12.5], ["hammer", 22, 21],
+				["bow", 32.5, -12], ["bow", 20, 5], ["arrows", 30, -8], ["arrows", 14.7, 12], ["potion", 29, 4], ["potion", 15.4, -9.1], ["potion", 7.2, 21.2]]
 			mid = [["greatsword", 0, 4.6], ["katana", 0, -4.6], ["axe", 0, 20], ["axe", 0, -20]]
 	var o := []
 	for s in [-1.0, 1.0]:

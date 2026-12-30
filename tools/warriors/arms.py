@@ -120,6 +120,36 @@ def lance():
     a.add("team", v, F, 80); a.save("lance")
 
 
+def bow():
+    """Longbow: the string side is +X, the target side -X. The game draws the string."""
+    a = Arm(); n = 12; t = np.linspace(0, 2 * np.pi, n, endpoint=False); R = []
+    for u in np.linspace(-1, 1, 45):
+        r = .0165 * (1 - .66 * abs(u) ** 1.7); R.append(np.stack([.17 * abs(u) ** 1.9 + np.cos(t) * r * 1.05, np.full(n, .82 * u), np.sin(t) * r], 1))
+    a.loft("wood", R, smooth=60); a.tube("wrap", [(.0185, -.075), (.0195, 0), (.0185, .075)], 1.05, 1.)
+    for s_ in (-1, 1): a.tube("leather", [(.0085, y) for y in sorted((s_ * .795, s_ * .825))] + [], at=(.163, 0, 0))
+    a.save("bow")
+
+
+def shaft(a, x=0., z=0., y=0., turn=0.):
+    """One arrow along +Y with the nock at the bottom."""
+    at = (x, y, z); a.tube("wood", [(.0050, 0), (.0043, .02), (.0043, .74)], n=7, at=at, smooth=60); a.tube("steel", [(.0055, .725), (.0060, .745), (.0105, .752), (.0085, .775), (.0004, .815)], 1., .55, 8, at=at)
+    for k in range(3):
+        q = turn + k * 2 * np.pi / 3; d = np.array([np.cos(q), 0, np.sin(q)]); o = np.array(at); v = [o + d * r + (0, h, 0) for r, h in ((.004, .025), (.020, .030), (.019, .085), (.004, .135))]; a.add("fletch", v, [[0, 1, 2], [0, 2, 3], [2, 1, 0], [3, 2, 0]], 80)
+
+
+def arrows():
+    a = Arm(); shaft(a); a.save("arrow")
+    a = Arm(); r = np.random.default_rng(4)
+    for x, z in [(0, 0)] + [(.030 * np.cos(q), .030 * np.sin(q)) for q in np.arange(6) * np.pi / 3]: shaft(a, x, z, -.40 + r.uniform(-.02, .02), r.uniform(0, 2))
+    for y in (-.16, .16): a.tube("leather", [(.030, y - .018), (.038, y - .014), (.038, y + .014), (.030, y + .018)], n=16, smooth=50)
+    a.save("arrows")
+
+
+def potion():
+    a = Arm(); a.tube("glass", [(.004, -.105), (.040, -.105), (.062, -.085), (.070, -.045), (.062, -.005), (.034, .030), (.021, .048), (.020, .085), (.027, .090), (.027, .100), (.018, .102)], n=22, smooth=60)
+    a.tube("wood", [(.017, .095), (.019, .130), (.017, .134)], n=12); a.tube("wrap", [(.0235, .052), (.0245, .060), (.0235, .068)], n=14); a.save("potion")
+
+
 def rim(a, mat, pts, r=.008, n=8):
     """Tube around a closed outline of points."""
     m = len(pts); V = []; c = pts.mean(0)
@@ -225,5 +255,5 @@ def poly(name, out, tex, turn, tris_, scale=1., y=0., size=1024, tint=None):
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    for f in (sword, falchion, greatsword, axe, lance, shields, shield_paint): f()
+    for f in (sword, falchion, greatsword, axe, lance, bow, arrows, potion, shields, shield_paint): f()
     poly("antique_estoc", "estoc", 0, 0, 4500, .86, 0); poly("antique_katana_01", "katana", 0, 0, 3500, 1.12, .10); poly("ornate_medieval_mace", "mace", 0, 0, 5000, 1.15, 0); poly("ornate_war_hammer", "warhammer", 0, 0, 3500, 1.15, .0); poly("kite_shield", "kite", 0, 0, 4500, .92, .05)

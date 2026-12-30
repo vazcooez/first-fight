@@ -8,6 +8,7 @@ run fists_kicks --rules fists,kicks
 run kicks --rules kicks
 run moves --rules fists,weapons,kicks
 run arms --rules fists,weapons,kicks --arms
+run bow --rules fists,weapons,kicks --bow
 run duels --rules fists,weapons,kicks --duels
 bad=0
 for p in "${pids[@]}"; do wait "$p" || bad=1; done

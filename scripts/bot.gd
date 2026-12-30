@@ -22,6 +22,11 @@ var _pass_until := 0.0
 var _use_at := 0.0
 var _react := 0.0
 var _seen_attack := {}
+var _sees := false       # an archer's clear line to the target
+var _hold := 0.0
+var _archer: Fighter = null   # someone taking aim at this bot
+var _cover := 0.0             # shield up until then
+var _miss := Vector2.ZERO
 
 
 func _init(g: Node, fighter: Fighter) -> void:
@@ -43,6 +48,7 @@ func think(delta: float) -> void:
 	f.in_move = Vector2.ZERO
 	f.in_sprint = false
 	f.in_block = false
+	f.in_draw = false
 	if not f.alive or not game.fighting(): return
 	var t := Fighter.now()
 	var pos := f.global_position
@@ -54,22 +60,46 @@ func think(delta: float) -> void:
 	if foe:
 		var d := foe.global_position - pos
 		var dist := Vector2(d.x, d.z).length()
+		if f.weapon == "bow" and f.arrows > 0 and _sees and dist < 34.0 and (dist > 3.0 or not game.allowed(f, Items.FRONT)):
+			_shoot(foe, d, dist, delta, t)
+			return
 		if dist < (12.0 if f.mount else 6.5) or f.duel:
 			_fight(foe, d, dist, delta, t)
 			return
 	_travel(pos, delta, t)
+	# cover up when an archer takes aim
+	if is_instance_valid(_archer) and t < _cover:
+		_face(atan2(_archer.global_position.x - pos.x, _archer.global_position.z - pos.z), 0.0, delta, 12.0)
+		f.in_block = true
+		f.in_sprint = false
 
 
 func _decide(pos: Vector3, t: float) -> void:
 	target = null
-	var best := 26.0 if game.mode != Game.FREE else 90.0
+	var best := (26.0 if f.weapon != "bow" else 36.0) if game.mode != Game.FREE else 90.0
 	for o: Fighter in game.fighters.values():
 		if not game.hostile(f, o) or not o.alive: continue
 		var d := pos.distance_to(o.global_position)
+		if o.drawing and f.shield != "" and not f.mount and d < 35.0 and randf() < skill:
+			var to := pos - o.global_position
+			if absf(angle_difference(o.yaw, atan2(to.x, to.z))) < 0.15:
+				_archer = o
+				_cover = t + 1.1
 		if o.mount and not f.mount: d += 4
 		if d < best:
 			best = d
 			target = o
+	_sees = f.weapon == "bow" and target != null and game._sv_ray(f.arrow_from(pos), target.global_position + Vector3.UP * 1.3)
+	if f.duel == 0 and best > 4.0:
+		var k := _find_supply(pos)
+		if k:
+			goal = game.items[k].pos
+			_sees = false
+			return
+	if f.weapon == "bow" and f.arrows <= 0 and f.duel == 0 and t > _use_at:
+		_use_at = t + 1.0
+		if f.is_bot: game.sv_drop(f.id)
+		else: game.c_drop.rpc_id(1)
 	if t > _use_at and best > 5.0 and f.duel == 0:
 		if f.weapon == "fists" or (f.shield == "" and not Items.two(f.weapon) and _want_gear):
 			var k := _find_item(pos, 22.0)
@@ -101,10 +131,41 @@ func _use(t: float) -> void:
 	else: game.c_use.rpc_id(1)
 
 
+## A flask when hurt, or a bundle when the quiver runs low.
+func _find_supply(pos: Vector3) -> int:
+	var best := 0
+	var r := 18.0
+	for k in game.items:
+		var it: String = game.items[k].item
+		if not Items.SUPPLIES.has(it) or not game.wants(f, it): continue
+		if it == "potion" and f.hp > 55 or it == "arrows" and f.arrows > 3: continue
+		var d: float = pos.distance_to(game.items[k].pos)
+		if d < r:
+			r = d
+			best = k
+	return best
+
+
+## Archery: lead the target, allow for the drop, and miss a little.
+func _shoot(foe: Fighter, d: Vector3, dist: float, delta: float, t: float) -> void:
+	if randf() < delta * 0.5: _strafe = -_strafe
+	f.in_move = Vector2(_strafe * 0.4, -0.6 if dist < 8.0 else 0.0)
+	var time := dist / Items.arrow_speed(0.95)
+	var at: Vector3 = d + foe.velocity * time + Vector3.UP * (1.15 + (Horse.SADDLE - 0.85 if foe.mount else 0.0) - 1.52 - (Horse.SADDLE - 0.85 if f.mount else 0.0) + 0.5 * Arrow.GRAVITY * time * time)
+	var flat := Vector2(at.x, at.z).length()
+	_face(atan2(at.x, at.z) + _miss.x, atan2(at.y, flat) + _miss.y, delta, 9.0)
+	if not f.drawing:
+		_hold = t + Items.DRAW + randf_range(0.1, 0.9 - 0.5 * skill)
+		var wild := lerpf(0.055, 0.014, skill)
+		_miss = Vector2(randfn(0.0, wild), randfn(0.0, wild * 0.5))
+	f.in_draw = f.stamina > 15 and not (f.drawing and t > _hold)
+
+
 func _find_item(pos: Vector3, r: float) -> int:
 	var best := 0
 	for k in game.items:
 		var it: String = game.items[k].item
+		if Items.SUPPLIES.has(it): continue
 		if Items.is_shield(it):
 			if f.shield != "" or Items.two(f.weapon) or f.weapon == "fists": continue
 		elif f.weapon != "fists": continue

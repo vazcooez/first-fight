@@ -184,6 +184,11 @@ def moves():
         b = {**DEF, **LOW, **b}; up = lambda v: (v[0], v[1] + d, v[2]); return clip([(0, b), (1.1, dict(rh=up(b["rh"]), lh=up(b["lh"]), sp=b["sp"] - 1.6, pel=(b["pel"][0], b["pel"][1] - .006, b["pel"][2]))), (2.4, b)], loop=True)
     C["Stance1H"] = breathe(ONE); C["Stance2H"] = breathe(TWO); C["StanceFist"] = breathe(FIST); C["StanceLance"] = breathe(LAN)
     C["Low1H"] = breathe(dict(ONE, rl=None, lh=(.36, .90, .16), lg=(.25, 1, .15), lk=(-.35, 0, 1), rh=(-.36, 1.24, .40)))   # shield low, for first person
+    # bow in the left hand; the game blends from the stance to the full draw
+    BOW = dict(sy=-34, sp=4, lh=(.26, 1.08, .40), lg=(-.45, .9, .1), lk=(-.35, -.35, 1), rh=(-.10, 1.10, .34), rb=(.5, .6, .3), re=(.3, -.2, 1))
+    AIM = dict(sy=-72, sp=2, lh=(.03, 1.50, .70), lg=(-.10, 1, 0), lk=(0, 0, 1), lp=(1, -.7, 0), rh=(-.075, 1.535, .05), rb=(.35, 1, 0), re=(.05, 0, 1), rp=(-1, .25, -1.1), lf=(.12, 0, .30, 24, 0), rf=(-.12, 0, -.26, -72, 0))
+    C["StanceBow"] = breathe(BOW); C["AimBow"] = breathe(AIM, .003)
+    C["LooseBow"] = clip([(0, AIM), (.08, dict(rh=(-.20, 1.52, -.12), lh=(.05, 1.47, .72))), (.22, {}), (.50, {**DEF, **BOW, **LOW})], AIM)
     # sword, one hand
     C["OneRight"] = clip(swing(ONE, dict(rh=(-.44, 1.42, .04), rb=(-.35, .9, -.1), re=(.2, .1, 1), sy=-45),
         dict(rh=(-.50, 1.50, -.16), rb=(-.55, .45, -.75), re=(.6, .3, -.3), sy=-62, sp=2),

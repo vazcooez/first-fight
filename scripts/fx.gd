@@ -49,6 +49,11 @@ func _emit(p: Vector3, c: Color, n: int, speed: float, life: float, size: float,
 	get_tree().create_timer(life + 0.3).timeout.connect(e.queue_free)
 
 
+func heal(p: Vector3, n: int) -> void:
+	_emit(p, Color(0.45, 1.0, 0.5), 14, 2.6, 0.8, 0.05, 1.5)
+	number(p + Vector3.UP * 0.7, n, -1)
+
+
 func number(p: Vector3, n: int, res: int) -> void:
 	if Net.headless: return
 	var l := Label3D.new()
@@ -61,6 +66,9 @@ func number(p: Vector3, n: int, res: int) -> void:
 	l.no_depth_test = true
 	l.modulate = Color(1, 0.92, 0.6) if res == Game.HIT else Color(0.8, 0.85, 0.95)
 	if n >= 40: l.modulate = Color(1, 0.55, 0.25)
+	if res < 0:
+		l.text = "+%d" % n
+		l.modulate = Color(0.5, 1.0, 0.55)
 	add_child(l)
 	l.global_position = p + Vector3(randf_range(-0.3, 0.3), 0, randf_range(-0.3, 0.3))
 	var t := create_tween()
@@ -76,6 +84,8 @@ func pickup(item: String, pos: Vector3) -> Node3D:
 	var m := Items.model(item)
 	m.position.y = 0.95 if Items.is_shield(item) else (0.75 if item != "lance" else 0.9)
 	m.rotation_degrees.z = 0.0 if Items.is_shield(item) else 28.0
+	if item == "potion": m.scale = Vector3.ONE * 2.0
+	if item == "arrows": m.scale = Vector3.ONE * 1.25
 	r.add_child(m)
 	var ring := MeshInstance3D.new()
 	var tm := TorusMesh.new()
@@ -88,7 +98,7 @@ func pickup(item: String, pos: Vector3) -> Node3D:
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mt := StandardMaterial3D.new()
 	mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mt.albedo_color = Color(1.0, 0.8, 0.35)
+	mt.albedo_color = Items.SUPPLIES.get(item, {}).get("ring", Color(1.0, 0.8, 0.35))
 	ring.material_override = mt
 	r.add_child(ring)
 	add_child(r)

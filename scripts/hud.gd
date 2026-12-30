@@ -106,7 +106,8 @@ func _fill_controls(f: Fighter) -> void:
 	var riding: bool = f != null and f.mount != null
 	var shield: bool = f != null and f.shield != ""
 	var lance: bool = f != null and f.weapon == "lance"
-	var state := str([Cfg.show_controls, riding, shield, lance, game.rules])
+	var bow: bool = f != null and f.weapon == "bow"
+	var state := str([Cfg.show_controls, riding, shield, lance, bow, game.rules])
 	if state == _help_state: return
 	_help_state = state
 	for c in _help_grid.get_children():
@@ -116,9 +117,11 @@ func _fill_controls(f: Fighter) -> void:
 	if Cfg.show_controls:
 		rows = [["W A S D", "Ride" if riding else "Move"], ["Shift", "Gallop" if riding else "Sprint"], ["Space", "Jump"]]
 		if not riding: rows.append(["Ctrl", "Dodge"])
-		if game.rules & (Game.FISTS | Game.WEAPONS):
+		if bow:
+			rows += [["Hold left", "Draw the bow"], ["Let go", "Shoot"], ["Right mouse", "Lower the bow"]]
+		elif game.rules & (Game.FISTS | Game.WEAPONS):
 			rows += [["Left mouse", "Strike"], ["+ move mouse", "Left, right, over, thrust"], ["Q", "Heavy strike"]]
-		rows.append(["Right mouse", "Couch lance at speed" if riding and lance else "Block"])
+		if not bow: rows.append(["Right mouse", "Couch lance at speed" if riding and lance else "Block"])
 		if shield and not riding: rows.append(["Block + left", "Shield bash"])
 		if game.rules & Game.KICKS and not riding:
 			rows += [["F", "Kick"], ["A or D + F", "Roundhouse"], ["S + F", "Low kick"], ["W + F", "Knee, up close"], ["Sprint + F", "Flying kick"], ["F on fallen", "Stomp"], ["C", "Leg sweep"]]
@@ -251,7 +254,11 @@ func _draw_cross() -> void:
 	if f and f.alive:
 		for r in [[3.4, Color(0, 0, 0, 0.55)], [2.0, Color(1, 1, 1, 0.9)]]:
 			_cross.draw_circle(c, r[0], r[1])
-		if game.ctl.swing_dir >= 0 and (f.weapon != "fists" or game.rules & Game.FISTS):
+		if f.weapon == "bow":
+			if f.drawing:
+				var k := f.draw_power()
+				_cross.draw_arc(c, 20, -PI / 2, -PI / 2 + TAU * k, 32, Color(1, 0.86, 0.5, 0.95) if k < 1.0 else Color(1, 1, 1), 3.0)
+		elif game.ctl.swing_dir >= 0 and (f.weapon != "fists" or game.rules & Game.FISTS):
 			var v: Vector2 = [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN][game.ctl.swing_dir]
 			var n := Vector2(-v.y, v.x)
 			_cross.draw_colored_polygon(PackedVector2Array([c + v * 25, c + v * 16 + n * 7, c + v * 16 - n * 7]), Color(1, 0.86, 0.5, 0.95))
@@ -271,6 +278,7 @@ func refuse(move: int) -> void:
 	if _no_until > Fighter.now() or (game.me() and game.me().mount): return
 	_no_until = Fighter.now() + 3.0
 	feed("%s are not allowed here" % ("Kicks" if Items.is_kick(move) else ("Fists" if game.me().weapon == "fists" else "Weapons")), -1)
+func healed(n: int) -> void: feed("Healing flask: +%d health" % n, -1)
 func hitmark(kill_: bool) -> void:
 	_mark = 1.0
 	_mark_kill = kill_
@@ -482,6 +490,7 @@ func _process(delta: float) -> void:
 	if f.mount: _horse.value = f.mount.hp
 	_gear.text = Items.label(f.weapon)
 	_gear2.text = Items.label(f.shield) if f.shield != "" else ""
+	if f.weapon == "bow": _gear2.text = "Arrows  %d" % f.arrows if f.arrows > 0 else "No arrows left. Find a bundle"
 	if f.mount and f.weapon == "lance":
 		_gear2.text = "Hold right mouse at speed to couch the lance"
 	if f.alive and game.state == 0:
@@ -494,7 +503,7 @@ func _process(delta: float) -> void:
 				_prompt.text = "[E] %s  (%s)" % [Items.label(it), Items.hint(it)]
 			elif u is Horse:
 				_prompt.text = "[E] Ride horse"
-			elif f.duel == 0:
+			elif f.duel == 0 and not f.drawing:
 				var o: Fighter = game.fighters.get(game.ctl.duel_target())
 				if o and o.global_position.distance_to(f.global_position) < 12.0: _prompt.text = "[B] Challenge %s to a duel" % o.pname
 

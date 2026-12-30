@@ -14,6 +14,7 @@ const GRAVITY := 22.0
 const F_BLOCK := 1
 const F_SPRINT := 2
 const F_GROUND := 4
+const F_DRAW := 8
 const HIP := 0.99      # height of the hips when standing
 const RADIUS := 0.45
 const INTERP := 0.1
@@ -43,6 +44,10 @@ var in_move := Vector2.ZERO
 var in_sprint := false
 var in_block := false
 var in_jump := false
+var in_draw := false     # holding the bowstring
+var aim_dir := Vector3.ZERO   # where the player's crosshair points, or zero for straight ahead
+var drawing := false
+var arrows := 0
 var blocking := false
 var sprinting := false
 var grounded := true
@@ -59,6 +64,12 @@ var rooted_until := 0.0  # planted while kicking
 var down_until := 0.0    # knocked off the feet
 var duel := 0            # id of the duel opponent
 var duel_from := 0.0
+
+var _draw_from := 0.0
+var _let_go := Vector2.ZERO   # draw and time of the last release
+var _spent := false      # the string was dropped; press again to draw
+var _pull := 0.0         # how far the bow is drawn on screen
+var _bow: Array = []     # bow model, two halves of the string, nocked arrow
 
 # server-only bookkeeping
 var sv_atk: Array = []
@@ -171,7 +182,7 @@ static func _moves() -> AnimationLibrary:
 		var n: Node = load("res://assets/warriors/moves.glb").instantiate()
 		_lib = n.get_node("AnimationPlayer").get_animation_library("")
 		n.free()
-		for a in ["Idle", "Walk", "Jog", "Sprint", "Air", "Dead", "Stance1H", "Low1H", "Stance2H", "StanceFist", "StanceLance", "BlockShield", "Block1H", "Block2H", "BlockFist", "Couch", "Ride", "WalkBack"]:
+		for a in ["Idle", "Walk", "Jog", "Sprint", "Air", "Dead", "Stance1H", "Low1H", "Stance2H", "StanceFist", "StanceLance", "StanceBow", "AimBow", "BlockShield", "Block1H", "Block2H", "BlockFist", "Couch", "Ride", "WalkBack"]:
 			_lib.get_animation(a).loop_mode = Animation.LOOP_LINEAR
 	return _lib
 
@@ -322,14 +333,46 @@ func equip(w: String, s: String) -> void:
 		for c in h.get_children():
 			h.remove_child(c)
 			c.queue_free()
-	hand_r.add_child(Items.model(w, skin))
+	_bow = []
+	set_drawing(false)
+	if w == "bow": _string_bow()
+	else: hand_r.add_child(Items.model(w, skin))
 	if s != "":
 		hand_l.add_child(shield_model(s, skin))
 	var style: String = Items.WEAPONS[w].style
-	var st: String = {"One": "Stance1H", "Two": "Stance2H", "Lance": "StanceLance"}.get(style, "StanceFist" if s == "" else "Stance1H")
+	var st: String = {"One": "Stance1H", "Two": "Stance2H", "Lance": "StanceLance", "Bow": "StanceBow"}.get(style, "StanceFist" if s == "" else "Stance1H")
 	_stance = st
 	_show_stance()
 	game.on_equip(self)
+
+
+func _string_bow() -> void:
+	var b := Items.model("bow", skin)
+	hand_l.add_child(b)
+	_bow = [b]
+	for i in 2:
+		_bow.append(Items.part(hand_l, Items.cyl(0.0022, 0.0022, 1.0, 5), Vector3.ZERO, Items.mat(Color(0.8, 0.76, 0.66))))
+	var a := Items.model("arrow")
+	hand_l.add_child(a)
+	_bow.append(a)
+
+
+## Bends the bow and runs the string from its tips to the drawing hand.
+func _draw_bow() -> void:
+	if _bow.is_empty(): return
+	var bend := Vector3(1.0 + 0.8 * _pull, 1.0 - 0.09 * _pull, 1.0)
+	_bow[0].scale = bend
+	var nock := Vector3(0.163 * bend.x, 0, 0)
+	if _pull > 0.02:
+		var h: Vector3 = hand_l.global_transform.affine_inverse() * hand_r.global_position
+		nock = nock.lerp(h, clampf(_pull * 3.0, 0.0, 1.0))
+	for i in 2:
+		var tip := Vector3(0.163, 0.81 * (1 - 2 * i), 0) * bend
+		var d := tip - nock
+		_bow[1 + i].transform = Transform3D(Basis(Quaternion(Vector3.UP, d.normalized())) * Basis.from_scale(Vector3(1, d.length(), 1)), (tip + nock) * 0.5)
+	_bow[3].visible = _pull > 0.02
+	if _bow[3].visible:
+		_bow[3].transform = Transform3D(Basis(Quaternion(Vector3.UP, (Vector3(0, 0.02, 0.022) - nock).normalized())), nock)
 
 
 static func shield_model(s: String, t: int) -> Node3D:
@@ -364,6 +407,7 @@ func can_act() -> bool:
 
 
 func try_attack(move: int, heavy := false) -> bool:
+	if weapon == "bow" and move < Items.BASH: return false
 	if not can_act():
 		return false
 	if in_block and shield != "" and not mount and move < Items.BASH and game.allowed(self, Items.BASH):
@@ -418,6 +462,79 @@ func play_attack(move: int, heavy: bool) -> void:
 	Sfx.at("swing_fist" if kick or move == Items.BASH else Items.WEAPONS[weapon].sound, global_position + Vector3.UP, 0.0 if is_local else -4.0)
 	if is_local:
 		game.ctl.on_attack(slot, a[Items.CLIP], s)
+
+
+# --- the bow ----------------------------------------------------------------
+
+func set_drawing(on: bool) -> void:
+	if on == drawing: return
+	if on: _draw_from = now()
+	else: _let_go = Vector2(draw_power(), now())
+	drawing = on
+
+
+## How far the string is drawn, 0 to 1.
+func draw_power() -> float:
+	return clampf((now() - _draw_from) / Items.DRAW, 0.0, 1.0) if drawing else 0.0
+
+
+## The strongest shot the server accepts; clients report the draw a little late.
+func sv_max_power() -> float:
+	return minf(1.0, maxf(draw_power(), _let_go.x if now() - _let_go.y < 0.5 else 0.0) + 0.3)
+
+
+## Where an arrow leaves the bow.
+func arrow_from(at: Vector3) -> Vector3:
+	return at + Vector3.UP * (1.52 + (Horse.SADDLE - 0.85 if mount else 0.0))
+
+
+func _bow_step(free: bool) -> void:
+	var t := now()
+	var ready_: bool = weapon == "bow" and free and arrows > 0 and t >= busy_until and t >= dodge_until and not in_block
+	if not in_draw: _spent = false
+	if drawing and not ready_:
+		_spent = true
+		set_drawing(false)
+	elif drawing and not in_draw:
+		var p := draw_power()
+		set_drawing(false)
+		if p < 0.12: return
+		var d := aim_dir if aim_dir != Vector3.ZERO else dir_of(yaw) * cos(pitch) + Vector3.UP * sin(pitch)
+		play_loose()
+		if is_bot: game.sv_loose(id, d, p)
+		else: game.c_loose.rpc_id(1, d, p)
+	elif in_draw and ready_ and not _spent:
+		set_drawing(true)
+
+
+func play_loose() -> void:
+	busy_until = now() + Items.RELOAD
+	_pull = 0.0
+	shot(nodes, "atk", "LooseBow", 1.0)
+	Sfx.at("bow", global_position + Vector3.UP, 0.0 if is_local else -3.0)
+
+
+## Leaves an arrow standing in the body, or in the shield that stopped it.
+func stick_arrow(at: Vector3, v: Vector3, in_shield: bool) -> void:
+	if Net.headless or (is_local and _fp and not in_shield): return
+	var a := Items.model("arrow")
+	var holder: BoneAttachment3D = hand_l if in_shield and shield != "" else null
+	if not holder:
+		for c in skel.get_children():
+			if c is BoneAttachment3D and c.bone_name == "spine_02": holder = c
+		if not holder: holder = attach_hand(skel, "spine_02")
+	holder.add_child(a)
+	# pull the point to the skin: hits are measured against a rounder body than the one on screen
+	var core := Vector3(global_position.x, at.y, global_position.z)
+	var p := at if holder == hand_l else core + (at - core).limit_length(0.12)
+	a.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, v.normalized())), p - v.normalized() * (Arrow.LENGTH - 0.1))
+	a.create_tween().tween_callback(a.queue_free).set_delay(12.0)
+
+
+func _pull_out() -> void:
+	for c in skel.get_children():
+		if c is BoneAttachment3D and c.bone_name == "spine_02":
+			for a in c.get_children(): a.queue_free()
 
 
 func try_dodge(local_dir: Vector2) -> void:
@@ -478,6 +595,7 @@ func die() -> void:
 	alive = false
 	hp = 0
 	set_mount(null)
+	set_drawing(false)
 	shape.set_deferred("disabled", true)
 	tree["parameters/atk/request"] = AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT
 	tree["parameters/dead/blend_amount"] = 1.0
@@ -491,6 +609,8 @@ func respawn(pos: Vector3, y: float, ep: int) -> void:
 	alive = true
 	hp = MAX_HP
 	stamina = 100
+	set_drawing(false)
+	_pull_out()
 	epoch = ep
 	global_position = pos
 	_last = pos
@@ -518,13 +638,14 @@ func respawn(pos: Vector3, y: float, ep: int) -> void:
 
 
 func flags() -> int:
-	return (F_BLOCK if blocking else 0) | (F_SPRINT if sprinting else 0) | (F_GROUND if grounded else 0)
+	return (F_BLOCK if blocking else 0) | (F_SPRINT if sprinting else 0) | (F_GROUND if grounded else 0) | (F_DRAW if drawing else 0)
 
 
 func apply_flags(f: int) -> void:
 	blocking = f & F_BLOCK != 0
 	sprinting = f & F_SPRINT != 0
 	grounded = f & F_GROUND != 0
+	set_drawing(f & F_DRAW != 0)
 
 
 ## Newest known position, used by the server for hit tests.
@@ -554,7 +675,9 @@ func _simulate(delta: float) -> void:
 	var free := live and t >= stun_until
 	var mv := in_move.limit_length(1.0) if free else Vector2.ZERO
 	var acting := t < busy_until
-	blocking = in_block and free and not acting and t >= dodge_until and stamina > 1.0
+	_bow_step(free)
+	acting = t < busy_until
+	blocking = in_block and weapon != "bow" and free and not acting and t >= dodge_until and stamina > 1.0
 	var f := dir_of(yaw)
 	var wish := f * mv.y + Vector3(-f.z, 0, f.x) * mv.x
 	grounded = is_on_floor()
@@ -570,11 +693,11 @@ func _simulate(delta: float) -> void:
 		velocity = dir_of(byaw) * hspeed
 	else:
 		byaw = yaw
-		sprinting = in_sprint and mv.y > 0.5 and not blocking and not acting and stamina > 2.0 and t > slow_until
+		sprinting = in_sprint and mv.y > 0.5 and not blocking and not drawing and not acting and stamina > 2.0 and t > slow_until
 		var sp := SPRINT if sprinting else WALK
 		sp *= Items.WEAPONS[weapon].move * (Items.SHIELDS[shield].move if shield != "" else 1.0)
 		if mv.y < 0: sp *= 0.8
-		if blocking: sp *= 0.55
+		if blocking or drawing: sp *= 0.55
 		if acting: sp *= 0.75
 		if t < slow_until: sp *= 0.55
 		var target := wish * sp
@@ -676,12 +799,17 @@ func _process(delta: float) -> void:
 	_param("air/blend_amount", lerpf(tree["parameters/air/blend_amount"], 0.0 if grounded or mount else 1.0, e))
 	_param("ride/blend_amount", 1.0 if mount else 0.0)
 	var couch := weapon == "lance" and mount != null
-	nodes.guard_anim.animation = "Couch" if couch else ("BlockShield" if shield != "" else {"Two": "Block2H", "One": "Block1H", "Lance": "Block2H"}.get(Items.WEAPONS[weapon].style, "BlockFist"))
+	nodes.guard_anim.animation = "Couch" if couch else ("AimBow" if weapon == "bow" else ("BlockShield" if shield != "" else {"Two": "Block2H", "One": "Block1H", "Lance": "Block2H"}.get(Items.WEAPONS[weapon].style, "BlockFist")))
 	if _fp:
-		var up: Vector2 = {"One": Vector2(0.45, 0.45), "Two": Vector2(0.32, 0.32), "Lance": Vector2(0.45, 0.12)}.get(Items.WEAPONS[weapon].style, Vector2(0.62, 0.62))
+		var up: Vector2 = {"One": Vector2(0.45, 0.45), "Two": Vector2(0.32, 0.32), "Lance": Vector2(0.45, 0.12), "Bow": Vector2(0.25, 0.25).lerp(Vector2(0.04, 0.04), _pull)}.get(Items.WEAPONS[weapon].style, Vector2(0.62, 0.62))
 		if shield != "": up.x = 0.0 if blocking else (-0.7 if weapon == "lance" else -0.1)
 		aim.lift = aim.lift.lerp(up, e)
-	_param("guard/blend_amount", lerpf(tree["parameters/guard/blend_amount"], 1.0 if blocking else 0.0, e))
+	if weapon == "bow":
+		_pull = draw_power()
+		_param("guard/blend_amount", lerpf(tree["parameters/guard/blend_amount"], sqrt(_pull) if drawing else 0.0, e))
+	else:
+		_param("guard/blend_amount", lerpf(tree["parameters/guard/blend_amount"], 1.0 if blocking else 0.0, e))
+	aim.lean = 0.25 if weapon != "bow" else lerpf(0.25, 0.333, _pull)
 	if _getup > 0.0 and now() > _getup:
 		_getup = 0.0
 		if alive: shot(nodes, "full", "GetUp", 1.9)
@@ -706,6 +834,7 @@ func _animate(delta: float) -> void:
 	if (_frame + id) % every == 0:
 		tree.advance(_owed)
 		_owed = 0.0
+	_draw_bow()
 
 
 func _param(p: String, v: Variant) -> void:

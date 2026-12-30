@@ -5,6 +5,7 @@ extends SkeletonModifier3D
 
 var yaw := 0.0      # chest, relative to the body
 var pitch := 0.0
+var lean := 0.25    # share of the pitch each of the three spine joints takes
 var legs := 0.0     # hips, relative to the body
 var first_person := false   # hides the head and lifts the hands into view
 var lift := Vector2(0.4, 0.4)   # left and right hand
@@ -29,7 +30,7 @@ func _process_modification_with_delta(_delta: float) -> void:
 	for i in 3 if y != 0.0 or pitch != 0.0 else 0:
 		# lean about the axis the chest will face, not the hips
 		var a := Quaternion(Vector3.UP, legs + y * (i + 1)) * Vector3.RIGHT
-		_turn(sk, _spine[i], Quaternion(a, -pitch * 0.25) * q)
+		_turn(sk, _spine[i], Quaternion(a, -pitch * lean) * q)
 
 	head_at = sk.get_bone_global_pose(_head).origin
 	if first_person:

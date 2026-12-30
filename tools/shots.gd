@@ -57,6 +57,31 @@ func run() -> void:
 		var h := InputEventAction.new(); h.action = "controls"; h.pressed = true
 		Input.parse_input_event(h); await wait(0.5); await snap("keys_hidden")
 		Cfg.show_controls = true; Cfg.save(); g.rules = 7
+	if want("bow"):
+		var foe: Fighter = g.fighters.values().filter(func(o): return o != f)[0]
+		g._brains.clear(); g.s_equip(id, "bow", ""); g.s_arrows(id, 12); g.s_equip(foe.id, "sword", "round")
+		var press := func(on: bool):
+			if on: Input.action_press("attack")
+			else: Input.action_release("attack")
+		var spot := g.world.at(-33, g.world.road_z(-33))
+		var place := func():
+			g.s_mount(foe.id, 0)
+			foe.global_position = g.world.at(-24, g.world.road_z(-24)); foe.yaw = -PI / 2; foe.in_move = Vector2.ZERO; foe.in_block = false; foe.hp = 100
+		place.call(); put.call(spot, 1.57, -0.02); await wait(0.6); await snap("bow_ready")
+		press.call(true); await wait(1.3); await snap("bow_drawn")
+		press.call(false); await wait(0.12); await snap("bow_loose"); await wait(0.8)
+		for i in 2:
+			place.call(); foe.in_block = i == 1; press.call(true); await wait(0.8)
+			var to: Vector3 = foe.global_position + Vector3.UP * (1.15 if i == 0 else 1.3) - c.cam.global_position
+			c.look_yaw = atan2(to.x, to.z); c.look_pitch = atan2(to.y, Vector2(to.x, to.z).length()) + 0.02
+			await wait(0.5); press.call(false); await wait(0.6)
+		c.set_process(false); place.call(); g._sv_put("potion", g.world.at(-23, g.world.road_z(-23) - 1.7), 0.0); g._sv_put("arrows", g.world.at(-22.6, g.world.road_z(-22.6)), 0.0); g._sv_put("bow", g.world.at(-23, g.world.road_z(-23) + 1.8), 0.0)
+		c.cam.global_transform = Transform3D(Basis.IDENTITY, foe.global_position + Vector3(-2.3, 1.6, 1.3)).looking_at(foe.global_position + Vector3(0.4, 0.9, 0))
+		await wait(0.2); await snap("bow_hit")
+		c.set_process(true); press.call(true); await wait(1.1); c.set_process(false)
+		c.cam.global_transform = Transform3D(Basis.IDENTITY, f.global_position + Vector3(1.6, 1.6, 2.2)).looking_at(f.global_position + Vector3(0.1, 1.25, 0))
+		await wait(0.1); await snap("bow_side"); c.set_process(true)
+		fp.call(true); await wait(0.5); await snap("bow_first"); press.call(false); await wait(0.6)
 	if want("crowd"):
 		put.call(g.world.at(-9, 5, 0.3), 2.1, -0.12); await wait(14.0)
 		c.set_process(false)

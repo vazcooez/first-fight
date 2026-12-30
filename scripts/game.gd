@@ -3,7 +3,7 @@ extends Node3D
 ## Match rules. The server (host or dedicated) runs everything prefixed sv_ and decides all
 ## damage, deaths, items, horses and score. s_* RPCs tell clients; c_* RPCs are client requests.
 
-const PROTOCOL := 2
+const PROTOCOL := 3
 const RESPAWN := 5.0
 const MATCH_TIME := 900.0
 const KILL_POINTS := 5
@@ -63,6 +63,8 @@ var _restart_at := 0.0
 var _spots: Array = []  # [item, pos, iid, respawn_at]
 var _brains := {}
 var _strikes := {}
+var _arrows := {}       # aid -> Arrow in flight
+var _next_arrow := 1
 var _rotate := true
 var rules := FISTS | WEAPONS | KICKS
 var duels := {}          # lower id -> {a, b, at, ends, out, node}
@@ -121,6 +123,7 @@ func hostile(a: Fighter, b: Fighter) -> bool:
 ## Whether the host's rules let a fighter use a move.
 func allowed(f: Fighter, move: int) -> bool:
 	if move == Items.BASH: return f.shield != ""
+	if f.weapon == "bow" and move < Items.BASH: return false
 	if Items.is_kick(move): return rules & KICKS != 0 and not f.mount
 	return rules & (FISTS if f.weapon == "fists" else WEAPONS) != 0
 
@@ -179,7 +182,8 @@ func _sv_start() -> void:
 func _sv_map_ready() -> void:
 	world.bake_nav()
 	_spots.clear()
-	for s in world.item_spots() if rules & WEAPONS else []:
+	for s in world.item_spots():
+		if not rules & WEAPONS and s[0] != "potion": continue
 		_spots.append([s[0], s[1], 0, 0.0])
 
 
@@ -351,7 +355,7 @@ func c_hello(proto: int, nm: String, look: int, want: int) -> void:
 		return
 	var fs := []
 	for f: Fighter in fighters.values():
-		fs.append([f.id, f.auth_pos(), f.yaw, f.epoch, f.alive, f.hp, f.weapon, f.shield, f.mount.hid if f.mount else 0])
+		fs.append([f.id, f.auth_pos(), f.yaw, f.epoch, f.alive, f.hp, f.weapon, f.shield, f.mount.hid if f.mount else 0, f.arrows])
 	var hs := []
 	for h: Horse in horses.values():
 		hs.append([h.hid, h.home, h.home_yaw, h.global_position, h.rotation.y, h.hp, h.alive])
@@ -879,13 +883,36 @@ func _sv_items(t: float) -> void:
 	for k in items.keys():
 		if items[k].expires > 0.0 and t > items[k].expires:
 			s_item_del.rpc(k)
+	for k in items.keys():
+		if not items.has(k) or not Items.SUPPLIES.has(items[k].item): continue
+		for f: Fighter in fighters.values():
+			if f.alive and state == 0 and wants(f, items[k].item) and f.auth_pos().distance_to(items[k].pos) < (1.4 if not f.mount else 2.2):
+				_sv_supply(f, items[k].item)
+				_sv_take(k)
+				break
 
 
-func _sv_put(item: String, pos: Vector3, life: float) -> int:
+## Whether a fighter can use a supply. Nobody heals in the middle of a duel.
+func wants(f: Fighter, item: String) -> bool:
+	if item == "potion": return f.hp < Fighter.MAX_HP and f.duel == 0
+	return f.weapon == "bow" and f.arrows < Items.MAX_ARROWS
+
+
+func _sv_supply(f: Fighter, item: String) -> void:
+	if item == "potion":
+		var gain := mini(Items.SUPPLIES.potion.heal, Fighter.MAX_HP - f.hp)
+		s_heal.rpc(f.id, f.hp + gain, gain)
+	else:
+		s_arrows.rpc(f.id, mini(Items.MAX_ARROWS, f.arrows + Items.QUIVER))
+
+
+## arrows: how many come with a bow.
+func _sv_put(item: String, pos: Vector3, life: float, arrows := Items.QUIVER) -> int:
 	var iid := _next_item
 	_next_item += 1
 	s_item_add.rpc(iid, item, pos)
 	items[iid].expires = t_or_zero(life)
+	items[iid].arrows = arrows
 	return iid
 
 
@@ -897,7 +924,7 @@ func _sv_take(iid: int) -> void:
 	for s in _spots:
 		if s[2] == iid:
 			s[2] = 0
-			s[3] = now() + ITEM_RESPAWN
+			s[3] = now() + Items.SUPPLIES.get(s[0], {}).get("back", ITEM_RESPAWN)
 	s_item_del.rpc(iid)
 
 
@@ -905,7 +932,7 @@ func _sv_drop(f: Fighter, item: String) -> void:
 	if item == "" or item == "fists": return
 	var p := f.auth_pos() + Vector3(randf_range(-0.8, 0.8), 0, randf_range(-0.8, 0.8))
 	p.y = maxf(world.height(p.x, p.z), p.y - 0.2)
-	_sv_put(item, p, 25.0)
+	_sv_put(item, p, 25.0, f.arrows)
 
 
 func _sv_drop_all(f: Fighter) -> void:
@@ -925,6 +952,7 @@ func sv_use(id: int) -> void:
 	if pick is int:
 		var iid: int = pick
 		var it: String = items[iid].item
+		var full: int = items[iid].arrows
 		var w := f.weapon
 		var s := f.shield
 		_sv_take(iid)
@@ -942,6 +970,7 @@ func sv_use(id: int) -> void:
 				s = ""
 		f.sv_atk = []
 		s_equip.rpc(id, w, s)
+		if it == "bow": s_arrows.rpc(id, full)
 		return
 	if pick is Horse:
 		s_mount.rpc(id, pick.hid)
@@ -960,6 +989,7 @@ func usable(f: Fighter, pos: Vector3) -> Variant:
 func nearest_item(pos: Vector3, r: float, f: Fighter) -> int:
 	var best := 0
 	for k in items:
+		if Items.SUPPLIES.has(items[k].item): continue
 		if items[k].item == f.weapon or items[k].item == f.shield: continue
 		var d: float = pos.distance_to(items[k].pos)
 		if d < r:
@@ -1048,6 +1078,75 @@ func sv_attack(id: int, move: int, heavy: bool) -> void:
 
 
 @rpc("any_peer", "call_local", "reliable")
+func c_loose(dir: Vector3, power: float) -> void:
+	sv_loose(_sender(), dir, power)
+
+
+## Lets an arrow fly, if the archer really has one and has drawn that far.
+func sv_loose(id: int, dir: Vector3, power: float) -> void:
+	var f := _acting(id)
+	if not f or f.weapon != "bow" or f.arrows <= 0 or not rules & WEAPONS: return
+	if not dir.is_finite() or not is_finite(power) or dir.length() < 0.1: return
+	var t := now()
+	if id != my_id() and not players[id].bot and (t < f.busy_until - 0.12 or t < f.stun_until - 0.12): return
+	if t < f.sv_dodge_until or f.is_down(): return
+	power = clampf(power, 0.0, f.sv_max_power() if not f.controlled else 1.0)
+	var face := Fighter.dir_of(f.yaw) * cos(f.pitch) + Vector3.UP * sin(f.pitch)
+	dir = dir.normalized()
+	if dir.angle_to(face) > 0.6: dir = face
+	f.busy_until = t + Items.RELOAD
+	f.stamina = maxf(0.0, f.stamina - Items.WEAPONS.bow.cost)
+	f.sv_regen_at = t + 0.5
+	s_shoot.rpc(id, _next_arrow, f.arrow_from(f.auth_pos()) + dir * 0.4, dir * Items.arrow_speed(power), power, f.arrows - 1)
+	_next_arrow += 1
+
+
+## Tests a step of an arrow's flight against every enemy. True if it struck someone.
+func sv_arrow(a: Arrow, from: Vector3, to: Vector3) -> bool:
+	var s: Fighter = fighters.get(a.by)
+	if not s: return false
+	var hit: Fighter = null
+	var best := 2.0
+	var step := to - from
+	var flat := Vector2(step.x, step.z)
+	for d: Fighter in fighters.values():
+		if not d.alive or a.seen.has(d.id) or not hostile(s, d): continue
+		var p := d.auth_pos()
+		var rel := Vector2(p.x - from.x, p.z - from.z)
+		var k := clampf(rel.dot(flat) / maxf(flat.length_squared(), 0.0001), 0.0, 1.0)
+		var y := from.y + step.y * k - p.y
+		var off := (rel - flat * k).length()
+		var tall := 1.92 + (Horse.SADDLE - 0.85 if d.mount else 0.0)
+		var wide := 0.36 if not d.mount or y > Horse.SADDLE else 0.75
+		if off < wide and y > 0.0 and y < tall and k < best:
+			best = k
+			hit = d
+	if not hit: return false
+	var t := now()
+	if t < hit.sv_dodge_until or (hit.duel and t < hit.duel_from):
+		a.seen[hit.id] = true
+		return false
+	var at := from + step * best
+	var y := at.y - hit.auth_pos().y
+	var dir := Vector3(step.x, 0, step.z).normalized()
+	var dmg := Items.arrow_damage(a.power)
+	var stopped := false
+	if hit.mount and y < Horse.SADDLE:
+		_sv_hurt_horse(hit.mount, dmg, s)
+	elif hit.shield != "" and hit.blocking and Fighter.dir_of(hit.yaw).dot(-dir) > Items.SHIELDS[hit.shield].arc:
+		stopped = true
+		hit.stamina = maxf(0.0, hit.stamina - dmg * Items.SHIELDS[hit.shield].cost * 0.6)
+		hit.sv_regen_at = t + 0.7
+		s_hit.rpc(hit.id, s.id, SHIELDED, 0, hit.hp, dir * 0.5, 0.0)
+	else:
+		if y > (1.55 if not hit.mount else 1.55 + Horse.SADDLE - 0.85): dmg *= 1.6
+		hit.sv_atk = []
+		_sv_damage(hit, s, dmg, HIT, dir * 2.5 * a.power, 0.25, 0, Items.ARROW)
+	s_arrow_hit.rpc(a.aid, hit.id, at, stopped)
+	return true
+
+
+@rpc("any_peer", "call_local", "reliable")
 func c_dodge(k: int) -> void:
 	sv_dodge(_sender(), k)
 
@@ -1079,7 +1178,11 @@ func c_use() -> void:
 
 @rpc("any_peer", "call_local", "reliable")
 func c_drop() -> void:
-	var f := _acting(_sender())
+	sv_drop(_sender())
+
+
+func sv_drop(id: int) -> void:
+	var f := _acting(id)
 	if not f: return
 	if f.weapon != "fists":
 		_sv_drop(f, f.weapon)
@@ -1219,6 +1322,7 @@ func s_welcome(ps: Array, fs: Array, hs: Array, its: Array, lim: int, st: int, w
 	for f in fs:
 		s_spawn(f[0], f[1], f[2], f[3])
 		s_equip(f[0], f[6], f[7])
+		s_arrows(f[0], f[9])
 		fighters[f[0]].hp = f[5]
 		if f[8]: s_mount(f[0], f[8])
 		if not f[4]: fighters[f[0]].die()
@@ -1296,6 +1400,52 @@ func s_attack(id: int, move: int, heavy: bool) -> void:
 	var f: Fighter = fighters.get(id)
 	if f and not f.controlled and f.alive:
 		f.play_attack(move, heavy)
+
+
+@rpc("authority", "call_local", "reliable")
+func s_shoot(id: int, aid: int, at: Vector3, v: Vector3, power: float, left: int) -> void:
+	var f: Fighter = fighters.get(id)
+	if not f: return
+	f.arrows = left
+	if not f.controlled and f.alive: f.play_loose()
+	var a := Arrow.new()
+	_arrows[aid] = a
+	a.launch(self, aid, id, at, v, power)
+	add_child(a)
+
+
+@rpc("authority", "call_local", "reliable")
+func s_arrow_hit(aid: int, id: int, at: Vector3, stopped: bool) -> void:
+	var a: Arrow = _arrows.get(aid)
+	var f: Fighter = fighters.get(id)
+	if is_instance_valid(a):
+		if f and f.alive and not (f.mount and at.y - f.global_position.y < Horse.SADDLE): f.stick_arrow(at, a.vel, stopped)
+		a.queue_free()
+	Sfx.at("arrow_hit", at, 2)
+	_arrows.erase(aid)
+
+
+func drop_arrow(aid: int) -> void:
+	_arrows.erase(aid)
+
+
+@rpc("authority", "call_local", "reliable")
+func s_arrows(id: int, n: int) -> void:
+	var f: Fighter = fighters.get(id)
+	if not f: return
+	if n > f.arrows and f.is_local:
+		Sfx.at("pickup", f.global_position)
+	f.arrows = n
+
+
+@rpc("authority", "call_local", "reliable")
+func s_heal(id: int, hp: int, gain: int) -> void:
+	var f: Fighter = fighters.get(id)
+	if not f: return
+	f.hp = hp
+	Sfx.at("heal", f.global_position, 0 if f.is_local else -6)
+	fx.heal(f.global_position + Vector3.UP * 1.2, gain)
+	if f.is_local: hud.healed(gain)
 
 
 @rpc("authority", "call_local", "reliable")

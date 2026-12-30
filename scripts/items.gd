@@ -2,7 +2,7 @@ class_name Items
 ## Weapon, kick and shield data, plus the code that loads their models.
 
 # What a fighter can do. The first four are the directions of a blow.
-enum {RIGHT, LEFT, OVER, STAB, BASH, FRONT, LOW, ROUND, KNEE, SWEEP, FLY, STOMP}
+enum {RIGHT, LEFT, OVER, STAB, BASH, FRONT, LOW, ROUND, KNEE, SWEEP, FLY, STOMP, ARROW}
 ## Every fighting clip lands its blow this many seconds in.
 const IMPACT := 0.40
 # columns of an attack row
@@ -24,6 +24,7 @@ const WEAPONS := {
 	"axe": {name = "Battle Axe", style = "Two", move = 0.94, guard = 0.6, sound = "swing_heavy", wind = 0.39, dmg = 44, reach = 2.7, cost = 19, knock = 6.0, tip = 0.8, stab = 0.45, crush = 1.4},
 	"hammer": {name = "War Hammer", style = "Two", move = 0.92, guard = 0.6, sound = "swing_heavy", wind = 0.41, dmg = 42, reach = 2.6, cost = 20, knock = 9.0, tip = 0.65, stab = 0.45, crush = 1.9},
 	"lance": {name = "Lance", style = "Lance", move = 0.95, guard = 0.45, sound = "swing_heavy", wind = 0.36, dmg = 32, reach = 4.1, cost = 15, knock = 5.0, tip = 2.78},
+	"bow": {name = "Longbow", style = "Bow", move = 0.98, guard = 0.0, sound = "bow", wind = 0.3, dmg = 0, reach = 1.6, cost = 9, knock = 2.0, tip = 0.0},
 }
 # guard: share of damage stopped, cost: stamina lost per point of damage blocked
 const SHIELDS := {
@@ -44,7 +45,17 @@ const KICKS := {
 	FLY: ["KickFly", 0.30, 0.82, 27, 2.1, 50, 28, 14.0, CRUSH, DOWN],
 	STOMP: ["Stomp", 0.27, 0.66, 14, 1.5, 80, 14, 0.0, HEAVY, NONE],
 }
-const MOVE_NAMES := {BASH: "Shield Bash", FRONT: "Front Kick", LOW: "Low Kick", ROUND: "Roundhouse", KNEE: "Knee", SWEEP: "Leg Sweep", FLY: "Flying Kick", STOMP: "Stomp"}
+const MOVE_NAMES := {BASH: "Shield Bash", FRONT: "Front Kick", LOW: "Low Kick", ROUND: "Roundhouse", KNEE: "Knee", SWEEP: "Leg Sweep", FLY: "Flying Kick", STOMP: "Stomp", ARROW: "Arrow"}
+# Taken by walking over them.
+const SUPPLIES := {
+	"potion": {name = "Healing Flask", heal = 50, back = 30.0, ring = Color(1.0, 0.25, 0.25)},
+	"arrows": {name = "Arrows", back = 20.0, ring = Color(0.75, 0.85, 1.0)},
+}
+# the bow
+const DRAW := 0.9         # seconds to full draw
+const QUIVER := 12        # arrows that come with a bow or a bundle
+const MAX_ARROWS := 24
+const RELOAD := 0.55
 
 const GOLD := Color(0.93, 0.7, 0.25)
 const WOOD := Color(0.36, 0.23, 0.14)
@@ -57,7 +68,7 @@ static func is_shield(id: String) -> bool:
 
 
 static func two(id: String) -> bool:
-	return WEAPONS[id].style == "Two"
+	return WEAPONS[id].style in ["Two", "Bow"]
 
 
 static func is_kick(move: int) -> bool:
@@ -66,13 +77,24 @@ static func is_kick(move: int) -> bool:
 
 static func label(id: String) -> String:
 	if MOVE_NAMES.has(int(id)) and id.is_valid_int(): return MOVE_NAMES[int(id)]
+	if SUPPLIES.has(id): return SUPPLIES[id].name
 	return SHIELDS[id].name if is_shield(id) else WEAPONS[id].name
 
 
 static func hint(id: String) -> String:
 	if is_shield(id):
 		return "hold right mouse to block"
+	if id == "bow": return "hold left mouse to draw, let go to shoot"
 	return "two-handed" if two(id) else "one-handed"
+
+
+## Speed and damage of an arrow at a given draw, 0 to 1.
+static func arrow_speed(p: float) -> float:
+	return lerpf(20.0, 54.0, p)
+
+
+static func arrow_damage(p: float) -> float:
+	return lerpf(8.0, 36.0, p)
 
 
 ## The row for a move with a weapon: clip, wind-up, total, damage, reach, arc, stamina, knockback, kind.
@@ -130,6 +152,13 @@ static func _arm(n: String, id: String, team: int) -> Material:
 			m.normal_texture = load(dir + n + "_n.png")
 			m.uv1_scale = Vector3.ONE * (2.5 if n == "wood" else 12.0)
 			m.roughness = 0.75
+		"fletch":
+			m = mat(Color(0.86, 0.83, 0.76), 0.0, 0.9)
+		"glass":
+			m.albedo_color = Color(0.62, 0.03, 0.05)
+			m.roughness = 0.08
+			m.emission_enabled = true
+			m.emission = Color(0.5, 0.02, 0.03)
 		"team":
 			m = Warriors.material("wool_team", "", maxi(team, 0))
 		"shield_face":

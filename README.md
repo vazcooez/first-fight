@@ -1,6 +1,6 @@
 # Banner Clash
 
-A multiplayer medieval brawler for Windows. Blue fights Red with fists, feet, swords, axes, maces, lances and shields, on foot or on horseback, in third or first person. Up to 40 fighters share a battle, and any two of them can settle things in a duel.
+A multiplayer medieval brawler for Windows. Blue fights Red with fists, feet, swords, axes, maces, lances, bows and shields, on foot or on horseback, in third or first person. Up to 40 fighters share a battle, and any two of them can settle things in a duel.
 
 ## Play
 
@@ -34,6 +34,14 @@ A battle holds **40 fighters**, people and bots together. Everyone needs the sam
 | H | Show or hide the list of controls on screen |
 
 On a horse with a lance, hold right mouse at speed to couch it. A couched hit does heavy damage and knocks riders off.
+
+### Bow and arrows
+
+Pick up a longbow with **E**. Hold the left mouse button to draw, let go to shoot. A full draw takes about a second and hits hardest; a head shot does more damage. Right mouse lowers the bow without shooting. A bow comes with 12 arrows. Walk over a bundle of arrows for 12 more, up to 24. A raised shield stops arrows, and you can shoot from horseback.
+
+### Healing
+
+Walk over a red healing flask to get back 50 health. You cannot go above 100, and nobody can heal in the middle of a duel.
 
 ### Feet and legs
 
@@ -100,4 +108,4 @@ Every merge to `main` runs `.github/workflows/release.yml`. It plays a short bot
 - Ground, stone, metal and wood textures, the estoc, katana, mace, war hammer and kite shield: Poly Haven (CC0)
 - Fonts: Cinzel and Alegreya Sans (SIL Open Font License, texts in `assets/fonts`)
 - Engine: Godot (MIT)
-- Horses, pines, the other weapons and shields, sounds and maps were made for this game
+- Horses, pines, bow and arrows, healing flask, the other weapons and shields, sounds and maps were made for this game
