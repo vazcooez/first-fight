@@ -21,11 +21,12 @@ var first_person := false
 var allow_fists := true
 var allow_weapons := true
 var allow_kicks := true
-const KEYS := ["pname", "look", "team", "sens", "fov", "volume", "music", "fullscreen", "quality", "invert_y", "last_ip", "map", "mode", "bots", "score_limit", "first_person", "allow_fists", "allow_weapons", "allow_kicks"]
+const KEYS := ["show_controls", "pname", "look", "team", "sens", "fov", "volume", "music", "fullscreen", "quality", "invert_y", "last_ip", "map", "mode", "bots", "score_limit", "first_person", "allow_fists", "allow_weapons", "allow_kicks"]
+var show_controls := true   # the list of keys during a match
 
 const BINDS := {
 	"fwd": KEY_W, "back": KEY_S, "left": KEY_A, "right": KEY_D, "jump": KEY_SPACE, "sprint": KEY_SHIFT, "dodge": KEY_CTRL,
-	"use": KEY_E, "drop": KEY_G, "view": KEY_V, "heavy": KEY_Q, "kick": KEY_F, "sweep": KEY_C, "duel": KEY_B, "refuse": KEY_N, "scores": KEY_TAB, "chat": KEY_T, "menu": KEY_ESCAPE,
+	"use": KEY_E, "drop": KEY_G, "view": KEY_V, "heavy": KEY_Q, "kick": KEY_F, "sweep": KEY_C, "duel": KEY_B, "refuse": KEY_N, "scores": KEY_TAB, "chat": KEY_T, "controls": KEY_H, "menu": KEY_ESCAPE,
 }
 
 

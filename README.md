@@ -31,6 +31,7 @@ A battle holds **40 fighters**, people and bots together. Everyone needs the sam
 | G | Drop weapon |
 | V | Switch between first and third person |
 | Tab, T, Esc | Scores, chat, menu |
+| H | Show or hide the list of controls on screen |
 
 On a horse with a lance, hold right mouse at speed to couch it. A couched hit does heavy damage and knocks riders off.
 

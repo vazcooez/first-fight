@@ -33,7 +33,7 @@ func run() -> void:
 		return
 	var f := g.me()
 	var c := g.ctl
-	g.hud._help.visible = false
+	Cfg.show_controls = want("keys")
 	var id := g.my_id()
 	var put := func(p: Vector3, yaw: float, pitch := -0.1):
 		f.global_position = p
@@ -51,6 +51,12 @@ func run() -> void:
 		put.call(g.world.at(-36, 0), -1.57, 0.12); await wait(0.7); await snap("castle")
 	if want("stable"):
 		put.call(g.world.at(-41, -21), -1.2, -0.1); await wait(0.7); await snap("stable")
+	if want("keys"):
+		put.call(g.world.at(-20, 2), 1.6, 0.0); await wait(0.7); await snap("keys")
+		g.s_equip(id, "sword", "tower"); g.rules = Game.WEAPONS; await wait(0.5); await snap("keys_weapons")
+		var h := InputEventAction.new(); h.action = "controls"; h.pressed = true
+		Input.parse_input_event(h); await wait(0.5); await snap("keys_hidden")
+		Cfg.show_controls = true; Cfg.save(); g.rules = 7
 	if want("crowd"):
 		put.call(g.world.at(-9, 5, 0.3), 2.1, -0.12); await wait(14.0)
 		c.set_process(false)
@@ -129,7 +135,9 @@ func run() -> void:
 		fp.call(false)
 	if want("ride"):
 		g.s_equip(id, "lance", "round")
-		g.s_mount(id, 1)
+		for h: Horse in g.horses.values():
+			if h.rider == 0 and h.alive and not f.mount: g.s_mount(id, h.hid)
+		print("same horse twice: ", g.fighters.values().any(func(o): return o != f and o.mount and o.mount == f.mount))
 		c.set_process(false)
 		put.call(g.world.at(-31, g.world.road_z(-31)), 1.57, 0.0)
 		f.byaw = 1.57

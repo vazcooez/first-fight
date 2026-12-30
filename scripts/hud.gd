@@ -33,7 +33,9 @@ var _board_box: VBoxContainer
 var _end: Label
 var _pause: Control
 var _obj: Label
-var _help: Label
+var _help := PanelContainer.new()
+var _help_grid := GridContainer.new()
+var _help_state := ""
 var _flag_bar: Control
 var _st_flash := 0.0
 var _no_until := 0.0
@@ -82,11 +84,55 @@ func _ready() -> void:
 	_feed.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_feed)
-	_help = _lab("WASD move    Shift sprint    Space jump    Ctrl dodge    E pick up, mount    G drop    V view    Tab scores    T chat\nLeft mouse strike, move the mouse to choose left, right, overhead or thrust    Q or middle mouse heavy strike    Right mouse block\nF kick: alone front, W knee up close, A or D roundhouse, S low, sprinting or jumping flying, on a fallen enemy stomp    C leg sweep    B duel", 18)
-	_anchored(_help, Control.PRESET_CENTER_BOTTOM, Vector2(0, -28))
-	_help.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	get_tree().create_timer(16).timeout.connect(func(): create_tween().tween_property(_help, "modulate:a", 0.0, 1.0))
+	_controls()
 	_scoreboard()
+
+
+## The list of keys at the left edge. H hides it, and the choice is remembered.
+func _controls() -> void:
+	_help.add_theme_stylebox_override("panel", UI.style(Color(0.04, 0.045, 0.06, 0.58), Color(0, 0, 0, 0), 0, 10))
+	_help.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_help.position = Vector2(18, 84)
+	_help_grid.columns = 2
+	_help_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_help_grid.add_theme_constant_override("h_separation", 12)
+	_help_grid.add_theme_constant_override("v_separation", 0)
+	_help.add_child(_help_grid)
+	root.add_child(_help)
+
+
+## Shows only what works right now: on foot or on horseback, and what the host allows.
+func _fill_controls(f: Fighter) -> void:
+	var riding: bool = f != null and f.mount != null
+	var shield: bool = f != null and f.shield != ""
+	var lance: bool = f != null and f.weapon == "lance"
+	var state := str([Cfg.show_controls, riding, shield, lance, game.rules])
+	if state == _help_state: return
+	_help_state = state
+	for c in _help_grid.get_children():
+		_help_grid.remove_child(c)
+		c.queue_free()
+	var rows := []
+	if Cfg.show_controls:
+		rows = [["W A S D", "Ride" if riding else "Move"], ["Shift", "Gallop" if riding else "Sprint"], ["Space", "Jump"]]
+		if not riding: rows.append(["Ctrl", "Dodge"])
+		if game.rules & (Game.FISTS | Game.WEAPONS):
+			rows += [["Left mouse", "Strike"], ["+ move mouse", "Left, right, over, thrust"], ["Q", "Heavy strike"]]
+		rows.append(["Right mouse", "Couch lance at speed" if riding and lance else "Block"])
+		if shield and not riding: rows.append(["Block + left", "Shield bash"])
+		if game.rules & Game.KICKS and not riding:
+			rows += [["F", "Kick"], ["A or D + F", "Roundhouse"], ["S + F", "Low kick"], ["W + F", "Knee, up close"], ["Sprint + F", "Flying kick"], ["F on fallen", "Stomp"], ["C", "Leg sweep"]]
+		if not riding: rows.append(["B", "Duel"])
+		rows.append(["E", "Dismount" if riding else "Pick up, mount"])
+		if game.rules & Game.WEAPONS: rows.append(["G", "Drop weapon"])
+		rows += [["V", "First or third person"], ["Tab", "Scores"], ["T", "Chat"], ["Esc", "Menu"]]
+	rows.append(["H", "Hide controls" if Cfg.show_controls else "Show controls"])
+	for r in rows:
+		for i in 2:
+			var l := UI.shadow(UI.label(r[i], 16, UI.GOLD if i == 0 else UI.PARCH))
+			l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_help_grid.add_child(l)
+	_help.reset_size()
 
 
 func _lab(t: String, s := 20, c := UI.PARCH, title := false) -> Label:
@@ -345,6 +391,9 @@ func _input(e: InputEvent) -> void:
 		elif _pause: close_pause()
 		else: open_pause()
 		get_viewport().set_input_as_handled()
+	elif e.is_action_pressed("controls") and not blocking_input():
+		Cfg.show_controls = not Cfg.show_controls
+		Cfg.save()
 	elif e.is_action_pressed("chat") and not blocking_input():
 		_chat.visible = true
 		_chat.grab_focus()
@@ -423,6 +472,8 @@ func _process(delta: float) -> void:
 		_dead.text = "Slain by %s\nBack in %d" % [_dead.get_meta("by", ""), maxi(0, ceili(_dead_at - Fighter.now()))]
 	_objective()
 	_duel(f)
+	_fill_controls(f)
+	_help.visible = not _board.visible
 	_prompt.text = ""
 	if not f: return
 	_hp.value = lerpf(_hp.value, f.hp, 1.0 - exp(-14.0 * delta))
